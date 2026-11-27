@@ -2,15 +2,16 @@ import time
 import warnings
 import torch
 import numpy as np
-from uav_search.api_test import generate_object_description
+from uav_search.api_test import generate_object_description, parse_object_scores
+from uav_search.trace import emit, enabled
 
 # Hyperparameters
 box_threshold = 0.3
 text_threshold = 0.3
 
-def grounded_sam(qwen_processor, qwen_model, dino_processor, dino_model, sam_processor, sam_model, pil_image, rgb_base64, object_description):
+def grounded_sam(qwen_processor, qwen_model, dino_processor, dino_model, sam_processor, sam_model, pil_image, rgb_base64, object_description, *, scene_response=None):
 
-    device = "cuda:1"
+    device = next(dino_model.parameters()).device
     warnings.filterwarnings("ignore")  
     
     time_start = time.time()
@@ -21,14 +22,17 @@ def grounded_sam(qwen_processor, qwen_model, dino_processor, dino_model, sam_pro
         "scores": None,
     }
     
-    mllm_result = generate_object_description(rgb_base64, object_description)
+    mllm_result = (generate_object_description(rgb_base64, object_description)
+                   if scene_response is None else scene_response)
     if not mllm_result["success"]:
+        if mllm_result.get('error_kind') == 'authorization':
+            raise RuntimeError(mllm_result['response'])
+        result_dict['error'] = mllm_result['response']
         return result_dict, []
 
     try:
-        object_part, score_part = mllm_result["response"].split(";")
-        text_labels = [[obj.strip() for obj in object_part.split(",")]]
-        attraction_scores = [float(score.strip()) for score in score_part.split(",")]
+        labels, attraction_scores = parse_object_scores(mllm_result["response"])
+        text_labels = [labels]
     except Exception as e:
         return result_dict, []
 
@@ -52,6 +56,13 @@ def grounded_sam(qwen_processor, qwen_model, dino_processor, dino_model, sam_pro
 
     time_dino_end = time.time()
     dino_result = results[0]
+    if enabled():
+        emit('semantic_dino', labels=text_labels, attraction_scores=attraction_scores,
+             boxes=dino_result['boxes'].detach().cpu().numpy(),
+             scores=dino_result['scores'].detach().cpu().numpy(),
+             detected_labels=dino_result.get('text_labels', dino_result.get('labels')),
+             raw_logits=outputs.logits.detach().cpu().numpy(),
+             raw_boxes=outputs.pred_boxes.detach().cpu().numpy())
 
     all_masks = [[] for _ in range(len(text_labels[0]))]
     all_scores = [[] for _ in range(len(text_labels[0]))]
@@ -70,7 +81,7 @@ def grounded_sam(qwen_processor, qwen_model, dino_processor, dino_model, sam_pro
     original_w, original_h = pil_image.size
     scale = 1024.0 / max(original_w, original_h)
 
-    for box, score, label in zip(dino_result["boxes"], dino_result["scores"], dino_result["labels"]):
+    for box, score, label in zip(dino_result["boxes"], dino_result["scores"], dino_result["text_labels"] if "text_labels" in dino_result else dino_result["labels"]):
         if label in label_to_index:
             if box[2] - box[0] < 20 and box[3] - box[1] < 20:
                 continue
@@ -128,7 +139,11 @@ def grounded_sam(qwen_processor, qwen_model, dino_processor, dino_model, sam_pro
     result_dict.update({
         "success": True,
         "masks": all_masks,
-        "scores": all_scores
+        "scores": all_scores,
+        "labels": text_labels[0],
     })
+    emit('semantic_segmentation', labels=text_labels[0], attraction_scores=attraction_scores,
+         masks=all_masks, iou_scores=all_scores, sam_input_points=input_points_list,
+         elapsed_s=time.time()-time_start)
     
     return result_dict, attraction_scores

@@ -1,0 +1,43 @@
+[project]
+name = "apex-uav"
+version = "0.1.0"
+description = "APEX aerial object-goal navigation inference"
+requires-python = ">=3.10,<3.11"
+dependencies = [
+  "airsim==1.8.1",
+  "numpy==2.2.6",
+  "torch==2.6.0",
+  "torchvision==0.21.0",
+  "stable-baselines3==2.7.0",
+  "gymnasium==1.2.1",
+  "transformers==4.51.3",
+  "pillow>=10,<12",
+  "scikit-image>=0.24,<0.26",
+  "python-dotenv>=1,<2",
+  "httpx[socks]>=0.28,<0.29",
+  "huggingface-hub>=0.30,<1",
+  "msgpack-rpc-python==0.4.1",
+  "tornado==4.5.3",
+  "imageio-ffmpeg>=0.6,<0.7",
+]
+
+[dependency-groups]
+dev = ["pytest>=8,<9"]
+
+[tool.uv]
+package = false
+
+[tool.uv.extra-build-dependencies]
+airsim = ["numpy==2.2.6", "msgpack-rpc-python==0.4.1"]
+
+[[tool.uv.index]]
+name = "pytorch-cu124"
+url = "https://download.pytorch.org/whl/cu124"
+explicit = true
+
+[tool.uv.sources]
+torch = { index = "pytorch-cu124" }
+torchvision = { index = "pytorch-cu124" }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -7,9 +7,9 @@
     "CaptureSettings": [
       {
         "ImageType": 0,
-        "Width": 512,
-        "Height": 512,
-        "FOV_Degrees": 90,
+        "Width": 1024,
+        "Height": 1024,
+        "FOV_Degrees": 60,
         "AutoExposureSpeed": 100,
         "AutoExposureMaxBrightness": 0.64,
         "AutoExposureMinBrightness": 0.03
@@ -18,7 +18,7 @@
         "ImageType": 1,
         "Width": 256,
         "Height": 256,
-        "FOV_Degrees": 90,
+        "FOV_Degrees": 60,
         "AutoExposureSpeed": 100,
         "AutoExposureMaxBrightness": 0.64,
         "AutoExposureMinBrightness": 0.03
@@ -27,7 +27,7 @@
         "ImageType": 2,
         "Width": 256,
         "Height": 256,
-        "FOV_Degrees": 90,
+        "FOV_Degrees": 60,
         "AutoExposureSpeed": 100,
         "AutoExposureMaxBrightness": 0.64,
         "AutoExposureMinBrightness": 0.03

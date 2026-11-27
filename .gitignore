@@ -1,4 +1,13 @@
 __pycache__/
+.venv/
+.env
+.env.*
+!.env.example
+.pytest_cache/
+outputs/
+environments/
+models/models-*/
+*.log
 *.py[cod]
 *$py.class
 

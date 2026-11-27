@@ -3,31 +3,16 @@ import numpy as np
 from uav_search.to_map_test import to_map_xyz
 
 def obstacle_update(obstacle_map, start_position, depth_image, camera_fov, camera_position, camera_orientation):
-    image_shape = (depth_image.shape[0], depth_image.shape[1])
-    new_obstacle_map = obstacle_map.copy()
-    
-    map_size = np.array([200.0, 200.0, 50.0])
-    grid_size = np.array([5.0, 5.0, 5.0])
-    map_resolution = (map_size / grid_size).astype(int)
-
-    start_pos_np = start_position.to_numpy_array()
-    map_origin = start_pos_np - map_size / 2.0
-    
-    for v in range(image_shape[0]):
-        for u in range(image_shape[1]):
-            depth = depth_image[v, u]
-            if depth >= 250:
-                continue
-
-            world_coords = to_map_xyz(v, u, depth, image_shape, camera_fov, camera_position, camera_orientation)
-            map_coords = world_coords - map_origin
-            grid_indices = (map_coords / grid_size).astype(int)
-            gx, gy, gz = grid_indices
-
-            if 0 <= gx < map_resolution[0] and 0 <= gy < map_resolution[1] and 0 <= gz < map_resolution[2]:
-                new_obstacle_map[gx, gy, gz] = 1.0
-    
-    return new_obstacle_map
+    from uav_search.to_map_numpy import depth_image_to_world_points
+    new_map = obstacle_map.copy()
+    origin = start_position.to_numpy_array() - np.array([100, 100, 25])
+    points = depth_image_to_world_points(depth_image, camera_fov, camera_position, camera_orientation)
+    valid = np.isfinite(depth_image) & (depth_image > 0) & (depth_image < 250)
+    indices = np.floor((points[valid.ravel()] - origin) / 5).astype(int)
+    indices = indices[np.all((indices >= 0) & (indices < new_map.shape), axis=1)]
+    if len(indices):
+        new_map[tuple(indices.T)] = 1
+    return new_map
 
 def _crop_rotate_and_pad(full_map: np.ndarray, center_coords: np.ndarray, crop_size: tuple, padding_value: float, orientation: int) -> np.ndarray:
     local_map = np.full(crop_size, padding_value, dtype=full_map.dtype)

@@ -18,11 +18,12 @@ def add_masks(masks):
             added_masks.append(combined_mask)
     return added_masks
 
-def downsample_masks(masks, scale_factor):
+def downsample_masks(masks, scale_factor=2, target_shape=None):
     downsampled = []
     for mask in masks:
         if mask is not None:
-            downsampled_mask = resize(mask, (mask.shape[0] // scale_factor, mask.shape[1] // scale_factor), order=0, anti_aliasing=False)
+            shape = target_shape if target_shape is not None else (mask.shape[0] // scale_factor, mask.shape[1] // scale_factor)
+            downsampled_mask = resize(mask, shape, order=0, anti_aliasing=False)
             downsampled.append(downsampled_mask)
         else:
             downsampled.append(None)
@@ -58,7 +59,7 @@ def trace_rays_vectorized(drone_world_pos, endpoints_world, map_origin, grid_siz
                      directions[:, np.newaxis, :] * t_values[np.newaxis, :, np.newaxis]
     
     map_coords = sampled_points.reshape(-1, 3) - map_origin
-    grid_indices = (map_coords / grid_size).astype(np.int32)
+    grid_indices = np.floor(map_coords / grid_size).astype(np.int32)
     
     valid_mask = np.all((grid_indices >= 0) & (grid_indices < np.array(map_resolution)), axis=1)
     grid_indices = grid_indices[valid_mask]
@@ -95,12 +96,12 @@ def map_update(attraction_map, exploration_map, prepared_masks, attraction_score
 
         for v, u in zip(pixels_v, pixels_u):
             depth = depth_image[v, u]
-            if depth >= 250:
+            if not np.isfinite(depth) or depth <= 0 or depth >= 250:
                 continue
             world_coords = to_map_xyz(v, u, depth, image_shape, camera_fov, camera_position, camera_orientation)
 
             map_coords = world_coords - map_origin
-            grid_indices = (map_coords / grid_size).astype(int)
+            grid_indices = np.floor(map_coords / grid_size).astype(int)
             gx, gy, gz = grid_indices
 
             if 0 <= gx < map_resolution[0] and 0 <= gy < map_resolution[1] and 0 <= gz < map_resolution[2]:
@@ -110,22 +111,17 @@ def map_update(attraction_map, exploration_map, prepared_masks, attraction_score
         if not points_list:
             continue
 
-        min_depth_in_frame = min(p[0] for p in points_list)
-        
+        winner_object_id = Counter(p[1] for p in points_list).most_common(1)[0][0]
+        min_depth_in_frame = min(p[0] for p in points_list if p[1] == winner_object_id)
         stored_depth = attraction_map[gx, gy, gz, 1]
         if min_depth_in_frame < stored_depth or stored_depth < 0:
             new_attraction_map[gx, gy, gz, 1] = min_depth_in_frame
-
-        object_ids = [p[1] for p in points_list]
-        if object_ids:
-            winner_object_id = Counter(object_ids).most_common(1)[0][0]
-            winning_score = attraction_scores[winner_object_id]
-            new_attraction_map[gx, gy, gz, 0] = winning_score
+            new_attraction_map[gx, gy, gz, 0] = attraction_scores[winner_object_id]
     
     add_exploration_map = np.zeros_like(exploration_map)
     drone_world_pos = camera_position.to_numpy_array()
 
-    valid_depth_mask = depth_image < 250
+    valid_depth_mask = np.isfinite(depth_image) & (depth_image > 0) & (depth_image < 250)
     
     all_endpoints_world = depth_image_to_world_points(
         depth_image, camera_fov, camera_position, camera_orientation
@@ -148,9 +144,7 @@ def map_update(attraction_map, exploration_map, prepared_masks, attraction_score
     rates = exploration_rate(distances_to_grids, max_depth=50, decay_factor=3, gain=10.0)
 
     gx, gy, gz = traversed_grids_indices.T
-    current_rates = exploration_map[gx, gy, gz]
-    update_mask = rates > current_rates
-    add_exploration_map[gx[update_mask], gy[update_mask], gz[update_mask]] = rates[update_mask]
+    add_exploration_map[gx, gy, gz] = rates
     
     new_exploration_map = exploration_map + add_exploration_map
 
@@ -181,13 +175,13 @@ def map_update_simple(attraction_map, exploration_map, prepared_masks, attractio
 
         for v, u in zip(pixels_v, pixels_u):
             depth = depth_image[v, u]
-            if depth >= 250:
+            if not np.isfinite(depth) or depth <= 0 or depth >= 250:
                 continue
 
             world_coords = to_map_xyz(v, u, depth, image_shape, camera_fov, camera_position, camera_orientation)
 
             map_coords = world_coords - map_origin
-            grid_indices = (map_coords / grid_size).astype(int)
+            grid_indices = np.floor(map_coords / grid_size).astype(int)
             gx, gy, gz = grid_indices
 
             if 0 <= gx < map_resolution[0] and 0 <= gy < map_resolution[1] and 0 <= gz < map_resolution[2]:
@@ -197,17 +191,12 @@ def map_update_simple(attraction_map, exploration_map, prepared_masks, attractio
         if not points_list:
             continue
 
-        min_depth_in_frame = min(p[0] for p in points_list)
-        
+        winner_object_id = Counter(p[1] for p in points_list).most_common(1)[0][0]
+        min_depth_in_frame = min(p[0] for p in points_list if p[1] == winner_object_id)
         stored_depth = attraction_map[gx, gy, gz, 1]
         if min_depth_in_frame < stored_depth or stored_depth < 0:
             new_attraction_map[gx, gy, gz, 1] = min_depth_in_frame
-
-        object_ids = [p[1] for p in points_list]
-        if object_ids:
-            winner_object_id = Counter(object_ids).most_common(1)[0][0]
-            winning_score = attraction_scores[winner_object_id]
-            new_attraction_map[gx, gy, gz, 0] = winning_score
+            new_attraction_map[gx, gy, gz, 0] = attraction_scores[winner_object_id]
     
     VIEW_DEPTH = 30.0
     VIEW_HEIGHT = 20.0

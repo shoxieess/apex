@@ -1,0 +1,21 @@
+{
+  "name": "Released PPO / original official task",
+  "paper_protocol": true,
+  "task_id": 26,
+  "title_zh": "作者原始红白阳伞任务 26：发布 PPO 完整推理",
+  "description": "Geometric octagonal canopy, red and white alternating fabric panels with scalloped edges, supported by a central white pole, used for providing shade in outdoor settings.",
+  "max_steps": 200,
+  "performance_metrics": true,
+  "success_distance_m": 10,
+  "controller": "released_ppo_without_demo_control_extensions",
+  "camera_pitch_degrees": 0,
+  "camera_fov_degrees": 90,
+  "detector_box_threshold": 0.3,
+  "detector_text_threshold": 0.7,
+  "detector_max_candidates": 1,
+  "detector_device": "cuda:0",
+  "video_include_warmup": true,
+  "video_playback_speed": 1,
+  "task_split": "author_rl_tasks_inference_only",
+  "goal_zh": "按作者训练任务文件原始起点和描述，仅使用发布 PPO、原始相机与检测阈值完成推理；外观与论文图 4 相符，未确认该图起点与本任务相同。"
+}

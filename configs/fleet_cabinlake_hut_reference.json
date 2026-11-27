@@ -1,0 +1,9 @@
+{
+  "target_id": "green-roof-stilt-hut",
+  "coordinate_system": "scene_ned_m",
+  "position_ned": [-62.629467, 192.093979, -7.758440],
+  "max_distance_m": 10,
+  "method": "Hand-marked centre panel of the nearest green roof in a separate RGB-D flight, reprojected from the archived camera pose and median three-by-three depth neighbourhood.",
+  "source_observation": "fleet_cabinlake_20261125_pass/A-10",
+  "rgb_pixel_xy": [600, 275]
+}

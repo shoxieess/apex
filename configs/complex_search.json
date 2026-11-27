@@ -1,0 +1,19 @@
+{
+  "name": "Rocky-coast semantic search",
+  "task_id": 13,
+  "title_zh": "岩石遮挡下的海岸冲浪板搜寻",
+  "goal_zh": "在海岸建筑、岩石和植被间寻找黄色、带橙色条纹的冲浪板；利用历史地图持续探索，并从不同观察位置核对候选目标。",
+  "description": "Find a yellow surfboard with an orange stripe. It is an oval, elongated board with a smooth flat surface, used for water surfing. Search the coastal recreation area around beach structures, rocks and vegetation. Prioritize plausible storage and activity areas over empty open sea. Do not confuse signs, boats, chairs or plain boards with the described surfboard.",
+  "max_steps": 36,
+  "map_mode": "raycast",
+  "semantic_delay_cycle": 1,
+  "semantic_delay_seconds": 30,
+  "confirmations_required": 2,
+  "confirmation_baseline_m": 3,
+  "confirmation_heading_degrees": 20,
+  "candidate_cluster_radius_m": 10,
+  "verification_confidence": 0.75,
+  "flight_z_limits": [-25, -6],
+  "map_boundary_margin_cells": 2,
+  "forward_clearance_m": 13
+}

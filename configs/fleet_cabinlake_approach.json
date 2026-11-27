@@ -1,0 +1,32 @@
+{
+  "assignment": {
+    "mission_id": "cabinlake-fleet",
+    "task_id": "waterfront-approach",
+    "task_revision": 1,
+    "target_id": "green-roof-stilt-hut",
+    "completion_mode": "approach",
+    "approach_distance_m": 9.5,
+    "description": "A wooden stilt hut with a moss-green pitched roof, attached to a weathered wooden boardwalk over shallow blue water. The candidate must be the hut itself.",
+    "detector_labels": ["hut", "wooden house", "cabin"],
+    "aircraft": [
+      {"uav_id": "A", "vehicle_name": "SearchA", "spawn_ned": [-37, 181, 0],
+       "region_xy": [-66, 173, -27, 189], "initial_heading_deg": 180},
+      {"uav_id": "B", "vehicle_name": "SearchB", "spawn_ned": [-37, 201, 0],
+       "region_xy": [-66, 196, -27, 213], "initial_heading_deg": 180}
+    ],
+    "max_steps_per_uav": 22,
+    "timeout_s": 180,
+    "min_separation_m": 6,
+    "cruise_z": -12,
+    "map_origin_ned": [-120, 100, -35]
+  },
+  "search": {
+    "camera_pitch_deg": -30,
+    "step_m": 4,
+    "candidate_max_age_s": 90,
+    "candidate_match_m": 6,
+    "review_baseline_m": 8,
+    "min_visual_confidence": 0.75,
+    "semantic_delay_s": 5
+  }
+}

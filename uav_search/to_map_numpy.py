@@ -19,14 +19,14 @@ def depth_image_to_world_points(depth_image: np.ndarray, camera_fov: float,
     xn = (u_map - cx) / fx
     yn = (v_map - cy) / fy
 
-    z_cam = depth_image
+    z_cam = np.where(np.isfinite(depth_image) & (depth_image > 0), depth_image, np.nan)
     x_cam = xn * z_cam
     y_cam = yn * z_cam
 
-    points_camera_ned = np.stack([x_cam, y_cam, z_cam], axis=-1)
+    points_camera_ned = np.stack([z_cam, x_cam, y_cam], axis=-1)
     points_flat = points_camera_ned.reshape(-1, 3)
 
-    q = camera_orientation.to_numpy_array()
+    q = [camera_orientation.w_val, camera_orientation.x_val, camera_orientation.y_val, camera_orientation.z_val]
     qw, qx, qy, qz = q
     R = np.array([
         [1 - 2*qy**2 - 2*qz**2, 2*qx*qy - 2*qz*qw, 2*qx*qz + 2*qy*qw],
