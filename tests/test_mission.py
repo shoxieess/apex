@@ -10,29 +10,9 @@ PROFILE = json.loads((Path(__file__).resolve().parents[1] / 'configs/complex_sea
 
 def test_distant_radial_objects_cannot_supply_two_views_of_one_target():
     tracker = CandidateTrack(dict(PROFILE, candidate_cluster_radius_m=12))
-    positive = {'match':True,'confidence':.95}
-    assert not tracker.accept([-.75,70.15,-.83], {'position':[5.29,78.53,-10.05],'yaw_deg':-135.74}, positive)
-    assert not tracker.accept([-11.08,68.37,-3.53], {'position':[-4.40,69.34,-11.14],'yaw_deg':166.01}, positive)
+    assert not tracker.accept([-.75,70.15,-.83], {'position':[5.29,78.53,-10.05],'yaw_deg':-135.74})
+    assert not tracker.accept([-11.08,68.37,-3.53], {'position':[-4.40,69.34,-11.14],'yaw_deg':166.01})
     assert len(tracker.views) == 1
-
-
-def test_strict_verification_requires_material_structure_and_placement():
-    from uav_search.mission import parse_verification
-    data = {'match':True,'confidence':.95,'reason':'radial shape','needs_closer_view':False}
-    assert not parse_verification(json.dumps(data),require_attributes=True)['match']
-    data['evidence'] = dict(material_match=True,structure_match=True,placement_match=False)
-    assert not parse_verification(json.dumps(data),require_attributes=True)['match']
-    data['evidence']['placement_match'] = True
-    assert parse_verification(json.dumps(data),require_attributes=True)['match']
-
-
-def test_verification_singleton_wrapper_and_fail_closed_schema():
-    from uav_search.mission import parse_verification
-    assert parse_verification('[{"match":true,"confidence":0.9,"reason":"yellow striped surfboard"}]')['match']
-    for content in ['[]', '[{}, {}]', '{"match":true}', '{"match":"true","reason":"yes","confidence":1}',
-                    '{"match":true,"reason":"yes","confidence":"nan"}', 'not JSON']:
-        result = parse_verification(content)
-        assert not result['match'] and result['schema_error']
 
 
 def test_blocked_forward_uses_next_feasible_ppo_action():
@@ -80,22 +60,21 @@ def test_repeated_view_and_mismatched_object_cannot_confirm_target():
     tracker = CandidateTrack(PROFILE)
     view = {'position': [0, 0, -10], 'yaw_deg': 0}
     assert tracker.should_inspect([10, 0, 0], view)
-    assert not tracker.accept([10, 0, 0], view, {'match': False, 'confidence': .99})
     assert not tracker.should_inspect([10, 0, 0], view)
     assert len(tracker.views) == 0
     second = {'position': [4, 0, -10], 'yaw_deg': 0}
     assert tracker.should_inspect([10, 0, 0], second)
-    assert not tracker.accept([10, 0, 0], second, {'match': True, 'confidence': .9})
+    assert not tracker.accept([10, 0, 0], second)
     third = {'position': [8, 0, -10], 'yaw_deg': 0}
     assert tracker.should_inspect([10, 0, 0], third)
-    assert tracker.accept([10, 0, 0], third, {'match': True, 'confidence': .9})
+    assert tracker.accept([10, 0, 0], third)
 
 
 def test_unrelated_candidate_cluster_resets_confirmations():
     tracker = CandidateTrack(PROFILE)
     view = {'position': [0, 0, -10], 'yaw_deg': 0}
     tracker.should_inspect([10, 0, 0], view)
-    tracker.accept([10, 0, 0], view, {'match': True, 'confidence': .9})
+    tracker.accept([10, 0, 0], view)
     assert tracker.should_inspect([-30, 0, 0], view)
     assert not tracker.views
 
@@ -104,9 +83,8 @@ def test_rejected_neighbour_does_not_hide_target_in_same_frame():
     tracker = CandidateTrack(PROFILE)
     view = {'position': [0, 0, -20], 'yaw_deg': 0}
     assert tracker.should_inspect([10, 0, 0], view)
-    tracker.accept([10, 0, 0], view, {'match': False, 'confidence': .99})
     assert tracker.should_inspect([10, 4, 0], view)
-    assert not tracker.accept([10, 4, 0], view, {'match': True, 'confidence': .95})
+    assert not tracker.accept([10, 4, 0], view)
     assert len(tracker.views) == 1
 
 

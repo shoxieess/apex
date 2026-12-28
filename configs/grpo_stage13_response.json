@@ -1,0 +1,28 @@
+{
+  "experiment": "Conditional GRPO with a learned forecast of the next scout's response",
+  "continuation": "final",
+  "survey_seed": 139901,
+  "survey_holdout": 8,
+  "eval_seed": 139902,
+  "mining_seed": 139903,
+  "paired_seed": 139904,
+  "holdout_links_per_scene": 96,
+  "nominations_per_pilot": 3,
+  "windows": 32,
+  "rounds_per_window": 12,
+  "pairs": 48,
+  "group": 16,
+  "lr": 0.002,
+  "entropy": 0.008,
+  "response_floor": 0.035,
+  "response_margin": 0.02,
+  "holdout_pairs_per_scene": 36,
+  "live": {"geometry":"test00","seed":1301,"targets":[0,1,2,3],"histories":[2,4],"links":[[0.47,0.19,0.12],[0.26,0.989,0.37]],"uniforms":[0.05,0.05]},
+  "confirmation": {
+    "timing": "Added after equal-missing diagnostics on the initial four test geometries. All subsequent selection and development use only the eight training layouts until the response checkpoint is frozen.",
+    "primary": "Matched singleton histories, identical missing dimension, same actor, same physical leg and same forecast. Count taking the flight when its advantage over holding exceeds +0.02 and avoiding it when below -0.02. Include unconditional coverage and eligible denominators.",
+    "natural": "All three legs under both singleton histories in which that leg is unknown. Also measure choice concordance when the net effect gap is at least 0.08 and whether a superior third option existed.",
+    "stress": "Independent draws with a designated useful early route with probability 0.38 to 0.56, other early routes 0.08 to 0.29. The second scout has one 0.985 to 0.997 channel and two 0.22 to 0.45. The alternate history hides its best fallback. Keep and report all pairs even without a verified sign change.",
+    "other": "Exact localization, utility, action deletions, ACK interventions and a fixed eight-episode online check. No policy comparison and no success-based case selection."
+  }
+}

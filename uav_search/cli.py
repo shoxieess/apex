@@ -16,11 +16,11 @@ def validate_mission_profile(profile):
     if profile and profile.get('paper_protocol'):
         extensions = ['active_scan_distance_m', 'semantic_waypoint_control', 'semantic_memory_scan_heading',
                       'detector_color_hint', 'semantic_delay_seconds', 'separate_collision_camera',
-                      'async_verification', 'initial_scan', 'detector_prompt_labels', 'semantic_context_fallback_score',
+                      'initial_scan', 'detector_prompt_labels', 'semantic_context_fallback_score',
                       'vlm_localization', 'initial_climb_m', 'coverage_search',
-                      'vlm_multiscale', 'inspection_recheck', 'track_visual_candidates',
+                      'vlm_multiscale', 'track_visual_candidates',
                       'require_depth_walls', 'candidate_observation_standoff_m',
-                      'confirmation_reference_view', 'verification_sensor_context',
+                      'confirmation_reference_view',
                       'approach_depth_guard', 'inspect_structural_reference_view', 'scan_finish_unconfirmed']
         enabled = [name for name in extensions if profile.get(name)]
         if enabled:

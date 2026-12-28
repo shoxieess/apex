@@ -1,0 +1,11 @@
+{
+  "status": "Additional within-method audit after seeing 23 distinct natural sign reversals in the initial 8 x 96 linkage sample. No new weights, images or hyperparameter selection for this offline check.",
+  "links_per_layout": 4096,
+  "sample_seed": 139905,
+  "definition": "Independent calls to the original held-out links distribution on each of the same eight response layouts. Use the same links for all three seeds. Include all three flights, each under the two singleton archives where its dimension is missing. Use exact four-target and downstream policy expectations.",
+  "reversal_margin": 0.02,
+  "material_difference": 0.08,
+  "primary": "Among actual sign reversals, count taking the profitable tested flight and avoiding the costly one. Report denominator, coverage, and results when it is also the best action. Separately count choosing the best of all four actions on both sides.",
+  "secondary": "Evaluate the predicted direction, precision and recall for reversals at the same margin. Record all maximal-regret failures and the full rates per layout and model. Shared seeds are not independent environmental repetitions.",
+  "online": "Additional AirSim trials at the existing response live links and both histories, all four targets, seed 1301, using stress_uniforms to suppress the early packet if sent. Preserve all failures and report separately."
+}

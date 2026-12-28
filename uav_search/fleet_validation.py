@@ -155,8 +155,7 @@ def verify_run(root, target_reference=None, *, expect_blocked_approach=False):
         spread = float(np.linalg.norm(np.subtract(*points)))
         baseline = float(np.linalg.norm(np.subtract(first['camera_ned'], review['camera_ned'])))
         match_ok = (first['uav_id'] != review['uav_id'] and first['capture_ns'] < review['capture_ns']
-                    and all(view['verification']['match'] and view['verification']['confidence'] >=
-                            options.min_visual_confidence for view in views)
+                    and all(0 < view['detector_confidence'] <= 1 for view in views)
                     and all(np.allclose(point, view['point_ned'], atol=1e-4) for point, view in zip(points, views))
                     and np.allclose(np.mean(points, axis=0), confirmation['estimate_ned'], atol=1e-4)
                     and spread <= options.candidate_match_m and baseline >= options.review_baseline_m)
@@ -263,7 +262,7 @@ def handoff_checks(root):
     events = read_rows(root / 'fleet_events.jsonl')
     changed = next((e for e in events if e['kind'] == 'task_revision_effective'), None)
     if changed is None:
-        return dict(revision_handoff=False, rsi_control=False)
+        return dict(revision_handoff=False)
     previous = [e for e in events if e['sequence'] < changed['sequence']]
     later = [e for e in events if e['sequence'] > changed['sequence']]
     revision = ({e['uav_id'] for e in previous if e['kind'] == 'revision_hold'
@@ -274,14 +273,7 @@ def handoff_checks(root):
                         and e['source_task_key'] != changed['task_key'] for e in later)
                 and all(e['task_key'] == changed['task_key'] for e in later if e['kind'] in (
                     'search_decision', 'movement', 'review_observation', 'approach_movement', 'map_commit')))
-    request = next((e for e in later if e['kind'] == 'review_request_effective'), None)
-    rsi = ({e['uav_id'] for e in previous if e['kind'] == 'pause_effective'} == expected
-           and {e['uav_id'] for e in later if e['kind'] == 'resume_effective'} == expected
-           and any(e['kind'] == 'command_ack' and e['source'] == 'rsi' and not e['accepted']
-                   and e['reason'] == 'invalid_task_version' for e in later)
-           and request is not None and any(e['kind'] == 'cross_uav_confirmed'
-               and e['review_id'] == request['review_id'] and e['sequence'] > request['sequence'] for e in later))
-    return dict(revision_handoff=revision, rsi_control=rsi)
+    return dict(revision_handoff=revision)
 
 
 def render_run(root):
@@ -342,7 +334,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('output', type=Path)
     parser.add_argument('--target-reference', type=Path, help='Optional offline NED target annotation for approach runs')
-    parser.add_argument('--check-handoff', action='store_true', help='Require the live revision and RSI exercise')
+    parser.add_argument('--check-handoff', action='store_true', help='Require the live revision exercise')
     parser.add_argument('--expect-blocked-approach', action='store_true', help='Verify a constrained, rejected approach')
     args = parser.parse_args()
     root = args.output.resolve()

@@ -1,0 +1,12 @@
+{
+  "seed": 9122501,
+  "layouts": 24,
+  "previous": "outputs/grpo_stage8",
+  "port": 44919,
+  "top_k": 20,
+  "margin": 0.05,
+  "resamples": 10000,
+  "primary": "No prior. Rank 96 sender actions by blind JEV helpfulness. A verified help requires V(message)-V(empty) AND V(message)-mean V(other actions) >= 0.05 in both receiver sweeps. Compare precision at 20 with geometry, target score, actor TV and random.",
+  "interaction": "Same message, initial sender observation delivered versus withheld. For each layout select the highest blind no-history JEV score, compare verified effect sizes (all layouts, no filtering). Also test all candidates ranked by the signed score decrease. Reverse-facing sender history is a negative control.",
+  "scope": "Calibrated AirSim RGB-D waypoint endpoints, fixed one-step response by five frozen stage-eight policies. Actual receiver results determine utility. No dynamics, trajectory retraining or simulator truth in scoring."
+}

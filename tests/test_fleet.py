@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 from uav_search.fleet_airsim import DepthView, Vehicle, corridor_blocker
-from uav_search.fleet_contracts import ExecutionDirective, FleetPorts, TaskCancel
+from uav_search.fleet_contracts import FleetPorts, TaskCancel
 from uav_search.fleet_memory import FleetMemory
 from uav_search.fleet_inbox import submit_message
 from uav_search.fleet_search import FleetSearch, approach_goal, independent_match, load_profile
@@ -27,7 +27,7 @@ def test_overlapping_partitions_cannot_be_launched(profile):
         replace(task, aircraft=(first, replace(second, region_xy=(-54, 185, -27, 213))))
 
 
-def test_planner_and_rsi_commands_have_separate_authority(profile):
+def test_planner_revision_and_cancel(profile):
     task, _ = profile
     events = []
     ports = FleetPorts(events.append)
@@ -35,23 +35,17 @@ def test_planner_and_rsi_commands_have_separate_authority(profile):
     assert ports.submit('planner-1', task).accepted
     assert ports.submit('planner-1', task).accepted
     assert ports.submit('planner-2', task).reason == 'stale_revision'
-    assert ports.directive(ExecutionDirective('rsi-1', task.key, 'pause', 'diagnosis', expiry)).accepted
-    assert ports.paused and not ports.cancelled
     revised = replace(task, task_revision=2)
     assert ports.submit('planner-3', revised).accepted
     assert ports.assignment is task and ports.pending_revision == ('planner-3', revised)
     assert ports.submit('planner-pending', replace(task, task_revision=3)).reason == 'revision_pending'
     ports.resolve_revision(True, 'safe handoff')
-    assert ports.paused and ports.assignment is revised
-    assert not ports.directive(ExecutionDirective('rsi-2', task.key, 'cancel', 'unsupported', expiry)).accepted
-    assert ports.directive(ExecutionDirective('rsi-3', revised.key, 'resume', 'cleared', expiry)).accepted
-    assert not ports.paused
-    assert ports.directive(TaskCancel('rsi-4', revised.key, 'wrong channel', expiry)).reason == 'invalid_command_type'
+    assert ports.assignment is revised
     assert not ports.cancelled
     assert not ports.cancel(TaskCancel('planner-4', revised.key, 'too late', expiry - 120)).accepted
     assert ports.cancel(TaskCancel('planner-5', revised.key, 'end run', expiry)).accepted
-    assert ports.cancelled and len(events) == 11
-    assert ports.events_after(10) == events[10:]
+    assert ports.cancelled and len(events) == 7
+    assert ports.events_after(6) == events[6:]
     ports.finish({'status': 'cancelled', 'run_id': ports.run_id})
     assert events[-1]['kind'] == 'task_result' and events[-1]['run_id'] == ports.run_id
 
@@ -172,31 +166,18 @@ def test_approach_goal_retains_partition_margin_and_rejects_unreachable_target(p
     assert approach_goal(first, position, target, position[2], 6.) is None
 
 
-def test_local_adapter_does_not_accept_planner_cancel_as_rsi(profile):
+def test_local_adapter_does_not_accept_planner_cancel_from_unknown_source(profile):
     task, _ = profile
     ports = FleetPorts(lambda event: None)
     ports.activate(task)
-    message = dict(schema_version=1, source='rsi', kind='TaskCancel', command_id='cancel', task_key=task.key,
+    message = dict(schema_version=1, source='unknown', kind='TaskCancel', command_id='cancel', task_key=task.key,
                    reason='wrong source', expires_at=time.time() + 30)
     with pytest.raises(ValueError, match='not allowed'):
         submit_message(ports, message)
     assert not ports.cancelled
     message.update(kind='ExecutionDirective', action='request_review', observation_id='A-1', uav_id='B')
-    assert submit_message(ports, message).accepted and ports.review_request.uav_id == 'B'
-
-
-def test_rsi_pause_can_target_one_aircraft(profile):
-    task, _ = profile
-    ports = FleetPorts(lambda event: None)
-    ports.activate(task)
-    expiry = time.time() + 30
-    assert ports.directive(ExecutionDirective('hold-a', task.key, 'pause', 'check', expiry, uav_id='A')).accepted
-    assert ports.is_paused('A') and not ports.is_paused('B')
-    assert ports.directive(ExecutionDirective('hold-all', task.key, 'pause', 'check', expiry)).accepted
-    assert ports.directive(ExecutionDirective('resume-a', task.key, 'resume', 'check', expiry, uav_id='A')).accepted
-    assert ports.is_paused('A') and ports.is_paused('B')
-    assert ports.directive(ExecutionDirective('resume-all', task.key, 'resume', 'check', expiry)).accepted
-    assert not ports.is_paused('A') and not ports.is_paused('B')
+    with pytest.raises(ValueError, match='not allowed'):
+        submit_message(ports, message)
 
 
 def test_fresh_forward_depth_checks_motion_corridor():

@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>APEX · 第九阶段协作动作验证</title>
+<style>
+:root{color-scheme:light dark;--fg:light-dark(#162c39,#d7e9ed);--bg:light-dark(#f1f5f5,#0d171e);--panel:light-dark(#fff,#14232d);--line:light-dark(#d7e2e5,#38505c);--accent:light-dark(#006859,#57dbc0);--muted:light-dark(#516672,#a5bec9);--bad:light-dark(#ad4029,#ffa293)}
+*{box-sizing:border-box}
+body{margin:auto;max-width:1136px;padding:22px;color:var(--fg);background:var(--bg);font:15px/1.65 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+header{border-top:4px solid var(--accent);padding:18px 0}h1,h2,p,figure{margin:0}h1{font-size:clamp(22px,4vw,34px)}h2{font-size:19px;margin-bottom:8px}
+small,summary,p,figcaption{color:var(--muted)}small{letter-spacing:.1em}section{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:20px;margin-bottom:14px}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:15px 0}
+img{width:100%;display:block;border-radius:7px;aspect-ratio:1}
+fieldset{border:0;padding:0;margin:0;display:flex;gap:12px;flex-wrap:wrap;align-items:center}
+select{width:100%;font:inherit;padding:8px 10px;border:1px solid var(--line);background:var(--panel);color:var(--fg);border-radius:7px}
+strong{color:var(--accent)}.bad{color:var(--bad)}.scroll{overflow:auto;margin:8px 0 12px}table{border-collapse:collapse;width:100%;white-space:nowrap}td,th{text-align:right;padding:8px;border-bottom:1px solid var(--line)}th{color:var(--muted);font-weight:500}th:first-child,td:first-child{text-align:left}a{color:var(--accent)}label{flex:1;min-width:154px}fieldset label:first-child{flex:2.5}
+@media(max-width:540px){body{padding:10px}section{padding:12px}.grid{gap:6px}figcaption{font-size:12px}fieldset{display:grid;grid-template-columns:1fr}label{min-width:0}}
+</style>
+<header><small>APEX　/　09　·　CABINLAKE　/　BOAT 11</small>
+<h1>一条线索能帮队友多少？</h1>
+<p>24 个新布局 · 96 个候选 · 五个冻结策略 · 两轮响应穷举</p></header>
+<section><h2>相同验证预算下，谁找到了有效动作？</h2>
+<div class="scroll"><table><thead><tr><th>排序方法</th><th>前 20 命中</th><th>精确率</th><th>召回率</th><th>误导数</th></tr></thead><tbody id="compare"></tbody></table></div>
+<p id="headline"></p><p>无历史共享信息时，两轮中传递增益和相对其他三个动作的优势均至少为 5 个百分点才计入命中。误导指传递增益两轮均不高于 −5 个百分点。并列按等概率折算。</p></section>
+<section><h2>同一动作在不同信息条件下的价值</h2>
+<p id="gap"></p><p>每个布局选无历史时 JEV 评分最高的一个动作。只改变接收方能读到的历史语义层，当前候选观测保持相同。区间按接近方向分层，以布局为单位重采样。</p></section>
+<section><h2>逐动作核查</h2>
+<fieldset><label>无历史时的 JEV 排名<select id="candidate"></select></label>
+<label>对照历史<select id="history"><option value="1">朝向搜索区</option><option value="2">反向观察</option><option value="0">不传历史</option></select></label>
+<label>响应结果<select id="round"><option value="0">首轮</option><option value="1">反序复采</option></select></label></fieldset>
+<div id="detail" aria-live="polite"></div>
+<div class="grid"><figure><img id="own" alt="接收机初始画面"><figcaption>接收机初始视角</figcaption></figure>
+<figure id="historyBox"><img id="previous" alt="先前采集的历史画面"><figcaption>提供机历史视角</figcaption></figure>
+<figure><img id="current" alt="同一候选动作的新画面"><figcaption>当前提供动作</figcaption></figure></div>
+<div class="scroll"><table><thead><tr><th>信息条件</th><th>JEV 评分</th><th>撤掉当前证据</th><th>传递当前证据</th><th>传递增益</th><th>动作优势</th></tr></thead><tbody id="effects"></tbody></table></div>
+<p>动作优势为当前动作的定位成功期望减去其他三种提供动作的平均值。以下为所选历史条件下接收机四个响应的概率与定位判定。</p>
+<div class="scroll"><table><thead><tr><th>接收机动作</th><th>撤掉时概率</th><th>传递后概率</th><th>穷举定位结果</th></tr></thead><tbody id="responses"></tbody></table></div>
+<p id="links"></p></section>
+<footer><p>本实验测量 AirSim 标定航点下的单步交接效果。未执行连续飞行动力学和自由搜索训练。历史视角可能包含与目标无关的信息。</p>
+<a href="summary.json">统计汇总</a>　<a href="ranking.csv">全部排序</a>　<a href="selected.csv">逐布局首选</a>　<a href="protocol.json">实验设计</a></footer>
+<script>
+const {summary:s,replay,rows}=STAGE_NINE_DATA;
+const el=id=>document.getElementById(id);
+const pct=x=>(100*x).toFixed(1)+'%',pp=x=>(x>0?'+':'')+(100*x).toFixed(2);
+const fmt=x=>Number(x.toFixed(2)),tone=x=>x<0?'bad':'';
+const tr=arr=>'<tr>'+arr.map(c=>'<td>'+c+'</td>').join('')+'</tr>';
+const methods={none_score:'JEV 协作判断',generic:'JEV 一般进展',geometry:'目标方位与距离',confidence:'目标类别相关度',cells:'语义体素数量',none_tv:'策略概率变化',score_gap:'JEV 条件分差'};
+el('compare').innerHTML=Object.entries(methods).map(([key,label])=>{
+ const m=s.retrieval[key];return tr([label,fmt(m.hits),pct(m.precision),m.recall===null?'—':pct(m.recall),fmt(m.harm)])
+}).join('')+tr(['随机期望',fmt(20*s.random_precision),pct(s.random_precision),pct(20/96),fmt(20*s.harm_count/96)]);
+el('headline').textContent='全池验证通过 '+s.true_count+' / 96，其中 '+s.no_early+' 个在提供动作及接收机初始画面均无提前检出。';
+const [avg,lo,hi]=s.history.selected.d_gap;
+el('gap').textContent='动作优势的平均差（无历史减朝向搜索区的历史）为 '+pp(avg)+' 个百分点，95% 区间 ['+pp(lo)+', '+pp(hi)+']。';
+const moves=['直行','左转','右转','掉头'],names=['不传历史','朝向搜索区','反向观察'],keys=['none','prior','sham'];
+rows.forEach((c,i)=>el('candidate').add(new Option('#'+c.rank+'　'+c.layout+' · '+moves[c.action]+' · '+Number(c.none_score).toFixed(3)+(c.none_verified==='True'?'　✓':''),i)));
+function draw(){
+ const c=rows[+el('candidate').value],j=+el('history').value,k=+el('round').value,a=+c.action+1;
+ const info=replay[c.layout],y=info.outcomes.map(v=>v[k]),base=c.layout+'/';
+ const p=(h,m)=>moves.map((_,b)=>info.response_probs.reduce((sum,v)=>sum+v[h][m][b],0)/info.response_probs.length);
+ const value=(h,m)=>p(h,m).reduce((sum,v,i)=>sum+y[i]*v,0);
+ el('detail').innerHTML='<br><strong>'+('AB'.replace(c.receiver,''))+' → '+c.receiver+'</strong>　'+(c.none_verified==='True'?'无历史时通过双轮验证':'无历史时未通过双轮验证')+'　提供机提前检出 '+(c.sender_hit==='True'?'是':'否')+'　接收机初始检出 '+(c.own_hit==='True'?'是':'否');
+ el('own').src=base+c.receiver+'.png';el('current').src=base+'m'+c.action+'.png';el('historyBox').hidden=!j;
+ if(j)el('previous').src=base+keys[j]+'.png';
+ el('effects').innerHTML=names.map((label,h)=>{
+ const g=value(h,a)-value(h,0),d=value(h,a)-moves.reduce((sum,_,b)=>sum+(b+1===a?0:value(h,b+1)/3),0);
+ return tr([h===j?'<strong>'+label+'</strong>':label,Number(c[keys[h]+'_score']).toFixed(3),pct(value(h,0)),pct(value(h,a)),...([g,d].map(v=>'<strong class="'+tone(v)+'">'+pp(v)+' pp</strong>'))])
+ }).join('');
+ el('responses').innerHTML=moves.map((m,b)=>tr(['<a href="'+base+(k?'z':'y')+b+'.png">'+m+' ↗</a>',pct(p(j,0)[b]),pct(p(j,a)[b]),y[b]?'正确':'未正确定位'])).join('');
+ el('links').innerHTML=['questions','scores','labels','camera'].map((f,i)=>'<a href="'+base+f+'.json">'+['教师输入','教师原分','定位证据','相机核验'][i]+'</a>').join('　')
+}
+for(const id of ['candidate','history','round'])el(id).addEventListener('change',draw);
+draw();
+</script></html>

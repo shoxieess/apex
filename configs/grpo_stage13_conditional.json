@@ -1,0 +1,10 @@
+{
+  "experiment": "JEV receiver evidence attribution and conditional GRPO",
+  "estimator": "conditional",
+  "response_cache": "all ternary receiver inboxes by semantic content",
+  "prediction_floor": 0.035,
+  "ack_priority": 0.0125,
+  "contrast_priority": 0.08,
+  "audit_holdout": "All 4 x 9 x 3 x 2 matched histories on frozen seed 1301. Label every candidate after freezing. Independently report nontrivial sign and abstention.",
+  "stress_uniforms": [0.999, 0.05]
+}

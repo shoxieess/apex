@@ -142,16 +142,20 @@ def validate_dag(payload, fleet):
 
 
 def request_plan(instruction, fleet, allowed_actions=PLAN_ACTIONS):
+    context = dict(instruction=instruction, coordinate_system=fleet.coordinate_system,
+                   allowed_actions=allowed_actions, max_steps_per_uav=fleet.max_steps_per_uav,
+                   fleet=[dict(uav_id=uav.uav_id, region_xy=uav.region_xy) for uav in fleet.aircraft])
+    return request_json_plan(SYSTEM_PROMPT, context)
+
+
+def request_json_plan(system_prompt, context):
     custom_url = os.getenv('APEX_PLANNER_BASE_URL')
     base_url = custom_url or os.getenv('QWEN_BASE_URL', 'https://maas.qianwenaiapi.com/compatible-mode/v1')
     api_key = os.getenv('APEX_PLANNER_API_KEY') or (None if custom_url else os.getenv('DASHSCOPE_API_KEY'))
     model = os.getenv('APEX_PLANNER_MODEL') or (None if custom_url else os.getenv('QWEN_MODEL', 'qwen3.8-flash'))
     if not api_key or not model:
         raise ValueError('Configure the planner model and API key, or use the existing Qwen configuration')
-    context = dict(instruction=instruction, coordinate_system=fleet.coordinate_system,
-                   allowed_actions=allowed_actions, max_steps_per_uav=fleet.max_steps_per_uav,
-                   fleet=[dict(uav_id=uav.uav_id, region_xy=uav.region_xy) for uav in fleet.aircraft])
-    request = dict(model=model, messages=[{'role': 'system', 'content': SYSTEM_PROMPT},
+    request = dict(model=model, messages=[{'role': 'system', 'content': system_prompt},
                                           {'role': 'user', 'content': json.dumps(context, ensure_ascii=False)}],
                    response_format={'type': 'json_object'}, temperature=0, max_tokens=6000)
     if not custom_url:
@@ -302,26 +306,52 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='command', required=True)
     plan_parser = commands.add_parser('plan', help='Generate a DAG and publish its first ready task nodes')
-    plan_parser.add_argument('--instruction', required=True)
-    plan_parser.add_argument('--fleet-profile', type=Path, default=ROOT / 'configs/fleet_cabinlake_hut.json')
+    goal = plan_parser.add_mutually_exclusive_group(required=True)
+    goal.add_argument('--objective', help='High-level mission objective for capability-based planning')
+    goal.add_argument('--instruction', help='Instruction for the AirSim search fleet')
+    plan_parser.add_argument('--catalog', type=Path, help='Site, area and platform capability catalog for --objective')
+    plan_parser.add_argument('--fleet-profile', type=Path)
     plan_parser.add_argument('--fleet-size', type=int, choices=range(2, 6))
     plan_parser.add_argument('--output', type=Path, required=True)
     dispatch_parser = commands.add_parser('dispatch', help='Read UAV feedback and publish newly ready nodes')
     dispatch_parser.add_argument('--output', type=Path, required=True)
     feedback_parser = commands.add_parser('feedback', help='Record a UAV terminal result and dispatch ready nodes')
     feedback_parser.add_argument('--output', type=Path, required=True)
-    feedback_parser.add_argument('--uav-id', required=True)
-    feedback_parser.add_argument('--step-id', required=True)
-    feedback_parser.add_argument('--status', choices=('succeeded', 'failed'), required=True)
+    feedback_parser.add_argument('--result', type=Path, help='Structured terminal receipt for a capability mission')
+    feedback_parser.add_argument('--uav-id')
+    feedback_parser.add_argument('--step-id')
+    feedback_parser.add_argument('--status', choices=('succeeded', 'failed'))
     feedback_parser.add_argument('--artifact-ref')
     args = parser.parse_args()
     try:
+        from uav_search import mission_planner
+
         if args.command == 'plan':
-            fleet = load_fleet_assignment(json.loads(args.fleet_profile.read_text(encoding='utf-8')), args.fleet_size)
-            create_plan(args.output, args.instruction, fleet)
-        elif args.command == 'feedback':
-            record_feedback(args.output, args.uav_id, args.step_id, args.status, args.artifact_ref)
-        print(json.dumps(dispatch_ready(args.output), ensure_ascii=False, indent=2))
+            if args.objective is not None:
+                if not args.catalog or args.fleet_profile or args.fleet_size:
+                    plan_parser.error('--objective requires --catalog and uses the platforms defined there')
+                plan = mission_planner.create_mission(args.output, args.objective, mission_planner.read_json(args.catalog))
+            else:
+                if args.catalog:
+                    plan_parser.error('--catalog requires --objective')
+                profile = args.fleet_profile or ROOT / 'configs/fleet_cabinlake_hut.json'
+                fleet = load_fleet_assignment(json.loads(profile.read_text(encoding='utf-8')), args.fleet_size)
+                plan = create_plan(args.output, args.instruction, fleet)
+        else:
+            plan = mission_planner.read_json(args.output / 'mission_plan.json')
+        capability_mission = plan.get('kind') == mission_planner.PLAN_KIND
+        if args.command == 'feedback':
+            legacy = (args.uav_id, args.step_id, args.status, args.artifact_ref)
+            if capability_mission:
+                if not args.result or any(value is not None for value in legacy):
+                    feedback_parser.error('Capability missions require only --result and --output')
+                mission_planner.record_result(args.output, mission_planner.read_json(args.result))
+            else:
+                if args.result or not all(legacy[:3]):
+                    feedback_parser.error('AirSim fleet tasks require --uav-id, --step-id and --status')
+                record_feedback(args.output, *legacy)
+        status = mission_planner.publish_ready(args.output) if capability_mission else dispatch_ready(args.output)
+        print(json.dumps(status, ensure_ascii=False, indent=2))
     except (ValueError, OSError, KeyError, TypeError, httpx.HTTPError) as error:
         parser.exit(1, f'Global planner: {error}\n')
 

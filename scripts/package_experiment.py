@@ -96,7 +96,7 @@ def chapter_plan(directory, result):
                           source_start_s=begin, source_end_s=end, speed=speed))
 
     def still(title, description, event, ordinal):
-        index = next(i+1 for i,e in enumerate(kind('candidate_verified')) if e == event)
+        index = next(i+1 for i,e in enumerate(result['candidate_checks']) if e == event)
         captured = event['captured_at'] - flight_start
         plans.append(dict(kind='still', title=title, description=description,
                           source_start_s=captured, source_end_s=captured, duration_s=7.,
@@ -109,7 +109,7 @@ def chapter_plan(directory, result):
     clip('01  初始化与起飞', '从官方起点起飞，加载模型，建立真实飞行与相机连接。', 0., first_map, 2.)
     clip('02  理解环境与建立三维记忆', '画面结合深度、位姿，形成吸引力、探索和障碍地图。', first_map, 80., 3.)
     clip('03  主动搜索与排除干扰', '移动、转向观察并复核候选；相似绿色区域不直接算目标。', 80., at(first)-30., 15.)
-    clip('04  首次目标外观确认', '取得第 1 次有效核对；还需另一实际位置的确认。', at(first)-30., at(first)+10., 2.)
+    clip('04  首次候选确认', '取得第 1 次有效核对；还需另一实际位置的确认。', at(first)-30., at(first)+10., 2.)
     still('首次确认的真实证据', '左：真实目标裁剪；右：同一时刻的完整带框上下文。', first, 1)
     clip('05  换位复核未通过', '本轮没有取得第二次有效确认，控制器恢复搜索。', at(first)+10., at(failed), 6.)
     clip('06  保留首次确认，继续覆盖搜索', '继续移动、观察和排除其他候选；这段耗时按实际比例加速。', at(failed), at(reacquired), 40.)

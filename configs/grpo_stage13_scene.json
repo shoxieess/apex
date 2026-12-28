@@ -1,0 +1,18 @@
+{
+  "profile": "configs/fleet_cabinlake_hut.json",
+  "task_id": 11,
+  "scene": "CabinLake",
+  "port": 44933,
+  "pitch": -55,
+  "origin": [-250, 170, -35],
+  "step_m": 4,
+  "ticks": 3,
+  "pads": [[-90,149],[-72,171],[-37,181]],
+  "scene_seed": 131201,
+  "train": 8,
+  "test": 4,
+  "centres": [[-148, 268], [-82, 295], [-199, 290]],
+  "detector_radius_m": 5.0,
+  "min_points": 40,
+  "min_ratio": 4.0
+}

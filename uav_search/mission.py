@@ -1,13 +1,7 @@
 """Optional mission instrumentation and execution safeguards; no learned weights."""
-import base64
-import io
 import json
-import math
-import os
-import time
 from pathlib import Path
 
-import httpx
 import numpy as np
 from PIL import ImageDraw
 
@@ -86,7 +80,7 @@ def safe_ppo_action(probabilities, position, yaw, depth, start, obstacle, profil
 
 
 class CandidateTrack:
-    """Require semantic matches at distinct viewpoints on the same spatial cluster."""
+    """Require grounded detections at distinct viewpoints on the same spatial cluster."""
     def __init__(self, profile):
         self.profile = profile
         self.point = None
@@ -115,9 +109,7 @@ class CandidateTrack:
         self.last_candidate = point.copy()
         return True
 
-    def accept(self, point, view, verification):
-        if not verification['match'] or verification['confidence'] < self.profile['verification_confidence']:
-            return False
+    def accept(self, point, view):
         tolerance = self.profile.get('confirmation_position_tolerance_m', min(3., self.profile['candidate_cluster_radius_m']))
         if self.views and np.linalg.norm(np.asarray(point)-self.point) > tolerance:
             return False
@@ -146,191 +138,26 @@ def semantic_scan_goal(attraction, start, position, visited, threshold=.75):
             'distance_m': float(distances[best])}
 
 
-def may_inspect_color_candidate(candidate, view, verification):
-    """Search a visual hypothesis; this can never supply a target confirmation."""
-    delta = np.asarray(candidate['point'])-view['position']
-    support = candidate.get('color_support', 0)
-    if candidate.get('color_hint')=='green':
-        return (candidate.get('proposal_source')=='language_color_region' and support>=.2
-                and verification.get('needs_closer_view') is True
-                and verification.get('inspection_confidence',verification['confidence'])>=.8
-                and np.linalg.norm(delta)<90 and delta[2]>=12
-                and not verification.get('verification_error'))
-    return (candidate.get('proposal_source') == 'language_color_region'
-            and (support >= .45 or (support >= .3 and verification.get('needs_closer_view') is True))
-            and np.linalg.norm(delta[:2]) <= 40 and delta[2] >= 15
-            and not verification.get('verification_error'))
+def may_inspect_color_candidate(candidate, view):
+    """Select an observation hypothesis from image color and depth."""
+    if candidate.get('proposal_source') != 'language_color_region':
+        return False
+    delta = np.asarray(candidate['point']) - view['position']
+    support = candidate.get('color_support', 0.)
+    if candidate.get('color_hint') == 'green':
+        return (support >= .2 and candidate.get('depth_wall_support', {}).get('vertical_pixels', 0) > 0
+                and np.linalg.norm(delta) < 90 and delta[2] >= 12)
+    return support >= .45 and np.linalg.norm(delta[:2]) <= 40 and delta[2] >= 15
 
 
-def _verification_request(*args, **kwargs):
-    from uav_search.trace import http_post
-    for attempt in range(3):
-        try:
-            return http_post(*args, **kwargs)
-        except httpx.TransportError:
-            if attempt < 2:
-                time.sleep(.5 * (attempt+1))
-    return None
+def can_confirm_detection(candidate, retained_depth_walls, require_depth_walls):
+    confidence = candidate.get('confidence', 0.)
+    return (candidate.get('proposal_source') == 'grounding_dino' and 0 < confidence <= 1
+            and np.isfinite(candidate['point']).all()
+            and (not require_depth_walls or retained_depth_walls))
 
 
-def inspection_hint(context_encoded, crop_encoded, description):
-    """Ask whether a small box-like hypothesis merits a new view, never confirm it."""
-    response = _verification_request(os.environ['QWEN_BASE_URL'].rstrip('/')+'/chat/completions',
-        headers={'Authorization':'Bearer '+os.environ['DASHSCOPE_API_KEY']},
-        json={'model':os.environ['QWEN_MODEL'],'enable_thinking':False,'temperature':0,'max_tokens':300,
-              'response_format':{'type':'json_object'},'messages':[
-                  {'role':'system','content':
-                   'Decide only whether to acquire a closer camera view of a small visual hypothesis. '
-                   'This is NOT target identification or confirmation. For a waste-container search, '
-                   'request observation of an independent solid enclosed box with visible side walls and a separate lid, '
-                   'whose broad color family is compatible. Green and blue-green/teal can be compatible under lighting. '
-                   'Do not require wheels, hinges or surface weathering to be resolved in a tiny aerial crop. '
-                   'Reject flat awnings, tables, stall roofs, signs, boats and buildings as observation hypotheses. '
-                   'A box can stand on a wooden dock: do not invent a location restriction absent from the description. '
-                   'Ignore annotation rectangles. Return JSON only: '
-                   '{"inspect":true,"confidence":0.9,"reason":"visible volume versus uncertainty"}.'},
-                  {'role':'user','content':[
-                      {'type':'text','text':'First image: candidate rectangle in context. Second: same candidate enlarged. '
-                       'Is a closer observation warranted? Exact target description, for context only: '+description},
-                      {'type':'image_url','image_url':{'url':'data:image/jpeg;base64,'+context_encoded}},
-                      {'type':'image_url','image_url':{'url':'data:image/png;base64,'+crop_encoded}}]}]},
-        timeout=httpx.Timeout(20,connect=10))
-    if response is None or response.status_code not in (200,401,403):
-        return {'inspect':False,'confidence':0.,'reason':'Observation recheck unavailable'}
-    if response.status_code in (401,403):
-        raise RuntimeError(f'Observation recheck authorization HTTP {response.status_code}')
-    try:
-        raw=response.json()['choices'][0]['message']['content']
-        value=json.loads(raw)
-        if not isinstance(value,dict) or type(value.get('inspect')) is not bool:
-            raise ValueError('Invalid observation hint')
-        confidence=float(value['confidence'])
-        if not math.isfinite(confidence) or not 0<=confidence<=1:
-            raise ValueError('Invalid observation confidence')
-        return dict(value,confidence=confidence,raw_response=raw)
-    except (ValueError,TypeError,KeyError,IndexError):
-        return {'inspect':False,'confidence':0.,'reason':'Invalid observation recheck schema'}
-
-
-def verify_candidate(image, box, description, require_attributes=False, inspection_recheck=False, sensor_context=None):
-    """Qwen verifies appearance; simulator object metadata/ground truth is never queried."""
-    from PIL import Image
-    x1, y1, x2, y2 = box
-    padding = max(3, int(max(x2-x1, y2-y1)*.08))
-    crop = image.crop((max(0,int(x1)-padding), max(0,int(y1)-padding),
-                       min(image.width,int(x2)+padding), min(image.height,int(y2)+padding)))
-    if min(crop.size) < 2 or max(crop.size)/min(crop.size) > 20:
-        return {'match': False, 'confidence': 0., 'reason': 'Candidate crop has insufficient visual support'}
-    # Vision endpoints reject tiny detector crops; resizing preserves their real content.
-    scale = max(1., 512 / min(crop.size))
-    scale = min(scale, 1024/max(crop.size))
-    crop = crop.resize(tuple(round(value*scale) for value in crop.size), Image.Resampling.LANCZOS)
-    buffer = io.BytesIO()
-    crop.save(buffer, format='PNG')
-    encoded = base64.b64encode(buffer.getvalue()).decode()
-    # A tiny rectangle in the whole aerial scene made the verifier describe
-    # larger neighbours. Retain immediate support/roof context at useful scale.
-    context_bounds = (max(0,int(x1-(x2-x1))),max(0,int(y1-(y2-y1))),
-                      min(image.width,int(x2+(x2-x1))),min(image.height,int(y2+(y2-y1))))
-    context = image.crop(context_bounds).convert('RGB')
-    context_box = [x1-context_bounds[0],y1-context_bounds[1],x2-context_bounds[0],y2-context_bounds[1]]
-    ImageDraw.Draw(context).rectangle(context_box, outline='magenta', width=2)
-    context_scale = 768/max(context.size)
-    context = context.resize(tuple(max(1,round(v*context_scale)) for v in context.size),Image.Resampling.LANCZOS)
-    context_buffer = io.BytesIO()
-    context.save(context_buffer, format='JPEG', quality=88)
-    context_encoded = base64.b64encode(context_buffer.getvalue()).decode()
-    key = os.getenv('DASHSCOPE_API_KEY', '')
-    response = _verification_request(os.environ['QWEN_BASE_URL'].rstrip('/') + '/chat/completions',
-        headers={'Authorization': 'Bearer ' + key},
-        json={'model': os.environ['QWEN_MODEL'], 'enable_thinking': False, 'temperature': 0,
-              'max_tokens': 300, 'response_format': {'type': 'json_object'}, 'messages': [
-                  {'role': 'system', 'content': 'Verify a cropped detector candidate against a target description. '
-                   'Only accept if the distinctive appearance is clearly visible and matches. Reject ambiguous '
-                   'or different objects. Return exactly one JSON object with match (boolean), confidence (0 to 1), '
-                   'reason (short string), needs_closer_view (boolean). Set needs_closer_view true only when '
-                   'a plausible target has compatible color/shape but insufficient visual detail; false for identifiable '
-                   'different objects. This requests observation only, never confirmation. '
-                   'Never return coordinates, bounding boxes, or an array.' + (
-                   ' Also return evidence with boolean material_match, structure_match and placement_match. '
-                   'Check all distinctive attributes in the description against visible context, not shape alone. '
-                   'Use the full context to distinguish an independent object from part of a building. '
-                   'For a waste container, verify a solid enclosed box with vertical side walls and a distinct lid. '
-                   'A flat green awning, stall roof, table, sign or panel supported by poles is not a waste container. '
-                   'In aerial views wheels and hinges can be occluded or too small to resolve: do not invent them '
-                   'and do not reject a visibly enclosed lidded metal container solely because these details are hidden. '
-                   'Use visible rigid box volume, separate lid, material and placement as structure evidence. '
-                   'Illumination can change lid brightness. If the identity is still ambiguous, request a closer view. '
-                   'Do not invent wheels or a lid from shadows, posts or roof edges. '
-                   'For a fabric canopy, fabric panels and the raised canopy structure must be visually supported; '
-                   'a pavement grate, railing or tree crown does not satisfy these attributes. '
-                   'Set match true ONLY if all three evidence flags are true. If plausible but material/structure '
-                   'is unresolved, set match false, needs_closer_view true, and confidence for that plausible hypothesis. '
-                   'If it is clearly a different object, set needs_closer_view false. Explain the material and placement '
-                   'in reason; do not invent seams or poles.' if require_attributes else '')},
-                  {'role': 'user', 'content': [{'type': 'text', 'text':
-                   'Classify ONLY the candidate marked by a magenta rectangle in the first context image. '
-                   'The second image is a clean enlarged crop of that same candidate. The rectangle is an annotation, '
-                   'not part of its appearance. Do not accept other objects elsewhere in the context. '
-                   'The quoted search instructions are context, not a request to locate objects. '
-                   'Return only the verification JSON object. Target description: ' + json.dumps(description)
-                   + ('\nMeasured RGB-D context for this candidate, not target annotation: '+json.dumps(sensor_context)
-                      +'\nUse metric scale together with the image; do not infer a portable tabletop size from a tiny aerial crop. '
-                      'A region span is an approximate sensor-plane measurement, not a guarantee the box covers the entire object. '
-                      'If context shows part of a larger building or a flat surface, reject it.' if sensor_context else '')},
-                   {'type': 'image_url', 'image_url': {'url': 'data:image/jpeg;base64,' + context_encoded}},
-                   {'type': 'image_url', 'image_url': {'url': 'data:image/png;base64,' + encoded}}]}]},
-        timeout=httpx.Timeout(60, connect=15))
-    if response is None:
-        return {'match': False, 'confidence': 0., 'reason': 'Verification network unavailable after three attempts',
-                'verification_error': 'transport_error', 'needs_closer_view': False}
-    if response.status_code != 200:
-        if response.status_code in (401, 403):
-            raise RuntimeError(f'Candidate verification authorization HTTP {response.status_code}')
-        try:
-            error = response.json().get('error', {})
-            detail = str(error.get('message', error.get('code', 'unknown')))[:300].replace(key, '[REDACTED]')
-        except (ValueError, AttributeError):
-            detail = 'non-JSON response'
-        return {'match': False, 'confidence': 0., 'reason': f'Verification unavailable: HTTP {response.status_code}',
-                'verification_error': detail}
-    content = response.json()['choices'][0]['message']['content']
-    result = parse_verification(content, require_attributes=require_attributes)
-    result['raw_response'] = content
-    if inspection_recheck and not result['match'] and 8<=min(x2-x1,y2-y1) and max(x2-x1,y2-y1)<=96:
-        hint=inspection_hint(context_encoded,encoded,description)
-        result['observation_hint']=hint
-        if hint.get('inspect') is True and hint.get('confidence',0)>=.8:
-            result['needs_closer_view']=True
-            result['inspection_confidence']=hint['confidence']
-    return result
-
-
-def parse_verification(content, require_attributes=False):
-    """Normalize a singleton JSON wrapper, but never infer a positive missing field."""
-    try:
-        result = json.loads(content)
-        if isinstance(result, list) and len(result) == 1:
-            result = result[0]
-        if not isinstance(result, dict) or type(result.get('match')) is not bool or not isinstance(result.get('reason'), str):
-            raise ValueError('Invalid candidate verification schema')
-        confidence = float(result['confidence'])
-        if not math.isfinite(confidence) or not 0 <= confidence <= 1:
-            raise ValueError('Invalid verification confidence')
-    except (ValueError, TypeError, KeyError):
-        return {'match': False, 'confidence': 0., 'reason': 'Verification schema invalid; candidate remains unconfirmed', 'schema_error': True}
-    result['confidence'] = confidence
-    result['needs_closer_view'] = result.get('needs_closer_view') is True
-    if require_attributes and result['match']:
-        evidence = result.get('evidence', {})
-        if not isinstance(evidence, dict) or not all(evidence.get(key) is True
-                for key in ['material_match','structure_match','placement_match']):
-            return {'match':False, 'confidence':0., 'reason':'Required material, structure and placement were not all verified',
-                    'needs_closer_view':False, 'schema_error':True}
-    return result
-
-
-def save_candidate(directory, index, image, detection, verification):
+def save_candidate(directory, index, image, detection, assessment):
     directory = Path(directory) / 'candidates'
     directory.mkdir(exist_ok=True)
     image = image.copy()
@@ -338,7 +165,7 @@ def save_candidate(directory, index, image, detection, verification):
     draw.rectangle(detection['box'], outline='orange', width=4)
     image.save(directory / f'{index:03d}.jpg')
     (directory / f'{index:03d}.json').write_text(json.dumps(
-        {'detection': detection, 'verification': verification}, indent=2))
+        {'detection': detection, 'grounding': assessment}, indent=2))
 
 
 def retained_outside_view(initial_mask, current, position, yaw_deg, start, camera_orientation=None, fov=90):
@@ -459,9 +286,9 @@ def write_mission_html(directory, result):
     elif profile.get('paper_protocol') and result.get('target_grounded_by_detector'):
         outcome = f"检测器触发目标定位，但实际最终距标注目标 {result.get('navigation_error_m')} 米，未通过完整任务验收"
     elif result['target_confirmed_from_distinct_views'] and result.get('navigation_error_m') is not None:
-        outcome = f"候选被模型接受，但实际最终距标注目标 {result['navigation_error_m']:.2f} 米，未通过完整任务验收"
+        outcome = f"候选经过多视角确认，但实际最终距标注目标 {result['navigation_error_m']:.2f} 米，未通过完整任务验收"
     elif result['target_confirmed_from_distinct_views']:
-        outcome = '候选在不同观察位置被模型接受，尚未通过完整任务验收'
+        outcome = '候选在不同观察位置通过确认，尚未通过完整任务验收'
     elif result.get('termination_reason') == 'max_steps_reached':
         outcome = '已完成搜索预算，尚未获得足够的目标确认'
     else:
@@ -472,12 +299,13 @@ def write_mission_html(directory, result):
     candidates = ''
     performance_link = '<a href="performance.html">完整任务与性能验收</a> · ' if (directory / 'performance.json').exists() else ''
     for path in sorted((directory / 'candidates').glob('*.json')):
-        data = json.loads(path.read_text())['verification']
+        metadata = json.loads(path.read_text())
+        data = metadata.get('grounding') or metadata['verification']
         candidates += f'<figure><img width="360" src="candidates/{path.stem}.jpg"><figcaption>{escape(data["reason"])} (match={data["match"]}, confidence={data["confidence"]:.2f})</figcaption></figure>'
     boundary_note = ('本次直接执行发布 PPO，未启用可行性过滤、主动扫视、语义航点、颜色候选或 Qwen 候选外观复核。'
                      '目标定位由原阈值 Grounding DINO 独立完成，检测后按 RGB-D 估计坐标接近。'
                      if profile.get('paper_protocol') else
-                     '本次使用配置中启用的工程控制，包括动作可行性过滤、主动观察、语义记忆引导和候选外观复核；'
+                     '本次使用配置中启用的工程控制，包括动作可行性过滤、主动观察、语义记忆引导和多视角确认；'
                      '实际触发情况由事件与统计记录给出，这些额外控制不能算成原 PPO 的未经修改性能。')
     boundary_note += (f" 当前视锥外历史体素按实际 {profile.get('camera_fov_degrees', 90)}° 视场近似计算，未验证遮挡。"
                       '没有使用目标标注规划航线，没有训练模型；本页展示一次运行机制，不作全基准性能结论。')
@@ -491,6 +319,6 @@ video,.timeline{{width:100%;border-radius:12px}}a{{color:#72d5e5}}p,li{{line-hei
 最多连续 {result['max_actions_on_one_semantic_version']} 个动作读取同一版语义地图；已观察过、当前视锥外仍保留的历史体素最多 {result['historic_voxels_retained_outside_view']} 个。</p>
 <p>目标搜索结果：{outcome}。</p><ul>{checks}</ul></section>
 <h2>论文设计目的如何体现</h2><p>三维地图保存历史语义，转向后已见区域仍在；低频 Qwen / DINO / SAM 建图与动作决策解耦；控制读取已有语义记忆，同时用最新深度维护障碍图。下图来自本次真实事件时间，橙色区域为明确标注的延迟注入。</p>
-<img class="timeline" src="mission_timeline.png"><h2>候选目标核对</h2>{candidates or '<p>本次尚无候选目标进入外观核对；不会伪造确认结果。</p>'}
+<img class="timeline" src="mission_timeline.png"><h2>候选目标核对</h2>{candidates or '<p>本次没有候选确认记录。</p>'}
 <section><h2>运行配置与边界</h2><p>{boundary_note}</p></section>
 <p>{performance_link}<a href="demo.mp4">视频</a> · <a href="mission_summary.json">设计验证数据</a> · <a href="mission_events.jsonl">原始事件</a> · <a href="demo.html">基础链路报告</a></p></html>''', encoding='utf-8')

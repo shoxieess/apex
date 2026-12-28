@@ -1,0 +1,30 @@
+{
+  "experiment": "Receiver-conditioned path credit in three-aircraft group policy optimization",
+  "seeds": [1301,1302,1303],
+  "windows": 12,
+  "rounds_per_window": 16,
+  "pairs": 32,
+  "group": 16,
+  "epochs": 3,
+  "lr": 0.003,
+  "clip": 0.2,
+  "entropy": 0.006,
+  "leg_cost": 0.055,
+  "temperature": 0.40,
+  "control_weight": 0.65,
+  "pilot_exploration": 0.35,
+  "nominations_per_pilot": 2,
+  "teacher_model": "decision-model",
+  "verification": {"direct": 0.04, "joint": 0.035, "contrast": 0.08, "ack": 0.0125, "tv": 0.08, "redundancy": 0.01},
+  "mining_seed": 13371,
+  "eval_seed": 13372,
+  "holdout_links_per_scene": 48,
+  "histories": [0,1,2,4,3,5,6],
+  "live": {"geometry":"test00","seed":1301,"targets":[1,2],"histories":[0,1,2,3],"links":[[0.98,0.92,0.36],[0.84,0.97,0.28]],"uniforms":[0.05,0.05]},
+  "criteria": {
+    "primary": "With all policies frozen, expected greedy 5 m success, utility and flight count. Integrate all targets, delivery branches and histories. Separately report exact berth choices.",
+    "evidence": "Test ordered complementary receipt effects, archive-sensitive sign on the same physical evidence, and changes caused by hiding ACK alone. Audit all path hypotheses offline after freezing.",
+    "diagnostic": "Count nominations, verified effects, on-policy nonzero corrections and zero-spread recoveries. Check the local control-variate identity at the old policy.",
+    "scope": "Single approach. Train on eight AirSim geometries, reserve four farther-range geometries. No teacher in deployment. No success-based filters or winner selection."
+  }
+}

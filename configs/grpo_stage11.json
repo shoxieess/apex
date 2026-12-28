@@ -1,0 +1,20 @@
+{
+  "source": "outputs/grpo_stage10",
+  "anchors": [[-72.0, 150.8, 2.1], [-100.5, 158.5, 2.1]],
+  "chart": [[-74.0, 152.0], [-98.0, 158.0]],
+  "radius_m": 5,
+  "legs": 3,
+  "train_layouts": 256,
+  "test_layouts": 128,
+  "train_seed": 11033,
+  "test_seed": 11051,
+  "model_seeds": [111, 112, 113],
+  "rounds": 100,
+  "groups": 64,
+  "group_size": 12,
+  "epochs": 3,
+  "lr": 0.004,
+  "teacher_layouts": 48,
+  "shortlist": 24,
+  "criterion": "Both independent beacon assignments must be localized by final RGB-D detections within 5m. A and B commit to a three-leg route each. C can visit one of two randomly assigned radio relays. No credit for a message alone."
+}

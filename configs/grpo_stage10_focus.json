@@ -1,0 +1,4 @@
+{
+  "seed": 102514, "groups": 8, "rounds": 16, "candidates": 8, "verify": 4,
+  "policy_lr": 0.001, "branches": 12, "focus": true
+}

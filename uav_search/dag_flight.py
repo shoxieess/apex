@@ -35,9 +35,7 @@ async def takeoff(pilot, name, vehicle):
         pilot.fault(name, str(error))
 
 
-async def find_target(pilot, message, frame, target, directory, *, source=None, attraction=None):
-    from uav_search.mission import verify_candidate
-
+async def find_target(pilot, message, frame, target, directory, *, source=None, attraction=None, search_region=None):
     name = frame.uav_id
     step_id = message['step_id']
     options = pilot.options
@@ -54,7 +52,7 @@ async def find_target(pilot, message, frame, target, directory, *, source=None, 
         proposals.sort(key=lambda p: np.linalg.norm(np.asarray(p['point']) - camera))
     for proposal in proposals:
         point = np.asarray(proposal['point'])
-        if not np.isfinite(point).all():
+        if not np.isfinite(point).all() or (search_region and not search_region.contains(point)):
             continue
         voxel = pilot.memory.grid(point)
         if not pilot.memory.bounded(voxel):
@@ -63,18 +61,13 @@ async def find_target(pilot, message, frame, target, directory, *, source=None, 
             continue
         if pilot.dispatch_blocked(name) or time.monotonic() - frame.captured_at >= options.candidate_max_age_s:
             break
-        verified = await asyncio.to_thread(verify_candidate, frame.rgb, proposal['box'], target.description)
-        pilot.ports.emit('dag_appearance', uav_id=name, step_id=step_id, observation_id=frame.key,
-                         point_ned=proposal['point'], match=verified['match'], confidence=verified['confidence'],
-                         reason=verified['reason'])
         oldest = min(frame.captured_at, source['captured_monotonic']) if source else frame.captured_at
-        if (verified['match'] and verified['confidence'] >= options.min_visual_confidence
-                and not pilot.dispatch_blocked(name) and time.monotonic() - oldest < options.candidate_max_age_s):
+        if time.monotonic() - oldest < options.candidate_max_age_s:
             if attraction is not None:
                 # The target map belongs to this DAG node and is never fused into the fleet geometry.
-                attraction[tuple(voxel)] = (verified['confidence'],
+                attraction[tuple(voxel)] = (proposal['confidence'],
                                            np.linalg.norm(point - frame.target.position.to_numpy_array()))
-            return save_visual_evidence(pilot.output, directory, frame, proposal, verified)
+            return save_visual_evidence(pilot.output, directory, frame, proposal)
     return None
 
 
@@ -87,8 +80,7 @@ async def verify_node(pilot, message, target, directory):
     source = origin.get('candidate')
     if (origin['dispatch_id'] != f"{message['mission_id']}:{message['candidate_from']}"
             or origin['status'] != 'succeeded' or not source or source['uav_id'] == message['uav_id']
-            or not source['verification']['match']
-            or source['verification']['confidence'] < pilot.options.min_visual_confidence):
+            or not 0 < source['detector_confidence'] <= 1):
         raise ValueError('Cross-UAV verification needs a valid candidate from the dispatched source')
     name = message['uav_id']
     vehicle = pilot.vehicles[name]
@@ -114,7 +106,7 @@ async def verify_node(pilot, message, target, directory):
     raise RuntimeError('No independent, spatially consistent visual confirmation before the deadline')
 
 
-async def execute_node(pilot, message):
+async def execute_node(pilot, message, *, search_region=None):
     name, step_id = message['uav_id'], message['step_id']
     vehicle = pilot.vehicles[name]
     action = message['action']
@@ -127,6 +119,7 @@ async def execute_node(pilot, message):
     evidence = []
     result = dict(dispatch_id=message['dispatch_id'], step_id=step_id, uav_id=name,
                   vehicle_name=vehicle.name, action=action, status='failed', evidence=evidence)
+    pilot.ports.begin_dispatch(name, message['dispatch_id'])
     pilot.ports.emit(f'{event}_started', uav_id=name, step_id=step_id, dispatch_id=message['dispatch_id'])
     try:
         if message['vehicle_name'] != vehicle.name or name not in pilot.airborne or pilot.dispatch_blocked(name):
@@ -140,9 +133,14 @@ async def execute_node(pilot, message):
         else:
             result['required_moves'] = required
             frame = await pilot.capture(name)
+            region = search_region or vehicle.aircraft
+            if search_region and not region.contains(frame.position):
+                raise RuntimeError('The UAV has not reached its assigned APEX search area')
             attraction = np.zeros((*SHAPE, 2), dtype=np.float32) if searching else None
-            policy_task = dict(step_id=step_id, target_description=message.get('target_description'))
-            candidate = (await find_target(pilot, message, frame, target, evidence_dir, attraction=attraction)
+            policy_task = dict(step_id=step_id, dispatch_id=message['dispatch_id'],
+                               target_description=message.get('target_description'))
+            candidate = (await find_target(pilot, message, frame, target, evidence_dir, attraction=attraction,
+                                           search_region=search_region)
                          if searching else None)
             require_candidate = searching and message.get('require_candidate', True)
             previous, blocked = deque(maxlen=1), deque(maxlen=4)
@@ -152,11 +150,12 @@ async def execute_node(pilot, message):
                 before = pilot.moves[name]
                 earlier_stamp = frame.sim_time_ns
                 frame = await pilot.search(name, vehicle, frame, previous, blocked,
-                                           task_attraction=attraction, policy_task=policy_task)
+                                           task_attraction=attraction, policy_task=policy_task,
+                                           search_region=search_region)
                 if pilot.moves[name] == before:
                     continue
                 valid_depth = np.isfinite(frame.target.depth) & (frame.target.depth > 0)
-                if not valid_depth.any() or frame.sim_time_ns <= earlier_stamp or not vehicle.aircraft.contains(frame.position):
+                if not valid_depth.any() or frame.sim_time_ns <= earlier_stamp or not region.contains(frame.position):
                     raise RuntimeError('Post-movement RGB-D is invalid or outside the assigned partition')
                 stem = evidence_dir / frame.key
                 stem.with_suffix('.png').write_bytes(frame.png)
@@ -167,7 +166,8 @@ async def execute_node(pilot, message):
                                      depth=str(stem.with_suffix('.npy').relative_to(pilot.output))))
                 if searching and (not candidate or time.monotonic() - candidate['captured_monotonic'] >= pilot.options.candidate_max_age_s):
                     attraction.fill(0.)
-                    candidate = await find_target(pilot, message, frame, target, evidence_dir, attraction=attraction)
+                    candidate = await find_target(pilot, message, frame, target, evidence_dir, attraction=attraction,
+                                                  search_region=search_region)
                 if len(evidence) >= required and (candidate or not require_candidate) and not pilot.dispatch_blocked(name):
                     result['status'] = 'succeeded'
                     break
@@ -181,12 +181,51 @@ async def execute_node(pilot, message):
             pilot.collisions.add(name)
             pilot.fault(name, str(error))
         result['reason'] = str(error)
+    finally:
+        pilot.ports.end_dispatch(name, message['dispatch_id'])
     reference = evidence_dir / 'result.json'
     write_json(reference, result)
     pilot.ports.emit(f'{event}_finished', uav_id=name, step_id=step_id, dispatch_id=message['dispatch_id'],
                      status=result['status'], evidence_count=len(evidence), reason=result.get('reason'),
                      candidate_found=bool(result.get('candidate')))
     return result, str(reference.relative_to(pilot.output))
+
+
+async def execute_apex_search(pilot, assignment):
+    """Run a search_target assignment on the active AirSim fleet and return a mission receipt."""
+    from uav_search.mission_planner import SCHEMA_VERSION, rectangle
+    from uav_search.global_planner import node_id
+
+    name, step_id = assignment['platform_id'], assignment['step_id']
+    if (assignment['schema_version'] != SCHEMA_VERSION or assignment['action'] != 'search_target'
+            or assignment['executor'] != 'apex' or assignment['mission_id'] != pilot.task.mission_id
+            or assignment['dispatch_id'] != f"{pilot.task.mission_id}:{step_id}" or not node_id(step_id)
+            or assignment['coordinate_system'] != pilot.task.coordinate_system or name not in pilot.vehicles):
+        raise ValueError('APEX search assignment does not match the active fleet')
+    vehicle = pilot.vehicles[name]
+    inputs = assignment['inputs']
+    region_xy = inputs['search_area']['region_xy']
+    if not (rectangle(region_xy) and vehicle.aircraft.contains(region_xy[:2])
+            and vehicle.aircraft.contains(region_xy[2:])):
+        raise ValueError('APEX search area is outside the platform flight partition')
+    region = replace(vehicle.aircraft, region_xy=tuple(region_xy))
+    message = dict(uav_id=name, vehicle_name=vehicle.name, step_id=step_id, action='search_area',
+                   dispatch_id=assignment['dispatch_id'], target_description=inputs['target_description'],
+                   detector_labels=[' '.join(label.replace('_', ' ').lower().split())
+                                    for label in inputs['detector_labels']],
+                   constraints=dict(max_steps=pilot.task.max_steps_per_uav))
+    result, reference = await execute_node(pilot, message, search_region=region)
+    receipt = {field: assignment[field] for field in ('schema_version', 'dispatch_id', 'step_id', 'platform_id')}
+    receipt.update(status=result['status'], outputs={})
+    if result['status'] == 'succeeded':
+        candidate = result['candidate']
+        observed_at = time.time() - (time.monotonic() - candidate['captured_monotonic'])
+        receipt['outputs']['localization'] = dict(
+            position=candidate['point_ned'], coordinate_system=assignment['coordinate_system'],
+            observed_at=observed_at, evidence_ref=str((pilot.output / reference).resolve()))
+    else:
+        receipt['reason'] = result.get('reason') or 'APEX search ended without a valid localization'
+    return receipt
 
 
 async def fly_dag(pilot):

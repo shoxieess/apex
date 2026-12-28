@@ -1,0 +1,81 @@
+{
+  "train_success_trials_by_quadrant": {
+    "A": [
+      [
+        8,
+        8
+      ],
+      [
+        0,
+        8
+      ],
+      [
+        0,
+        8
+      ],
+      [
+        0,
+        8
+      ]
+    ],
+    "B": [
+      [
+        0,
+        8
+      ],
+      [
+        0,
+        8
+      ],
+      [
+        0,
+        8
+      ],
+      [
+        3,
+        8
+      ]
+    ]
+  },
+  "heading_degrees": {
+    "A": 0,
+    "B": 270
+  },
+  "test_choices": {
+    "test-00": 0,
+    "test-01": 1,
+    "test-02": 1,
+    "test-03": 3,
+    "test-04": 2,
+    "test-05": 0,
+    "test-06": 0,
+    "test-07": 1,
+    "test-08": 3,
+    "test-09": 2,
+    "test-10": 2,
+    "test-11": 0,
+    "test-12": 1,
+    "test-13": 3,
+    "test-14": 3,
+    "test-15": 2,
+    "test-16": 0,
+    "test-17": 1,
+    "test-18": 1,
+    "test-19": 3,
+    "test-20": 2,
+    "test-21": 0,
+    "test-22": 0,
+    "test-23": 1
+  },
+  "rounds_baseline_and_oracle": [
+    [
+      12,
+      12
+    ],
+    [
+      12,
+      12
+    ]
+  ],
+  "layouts": 24
+}

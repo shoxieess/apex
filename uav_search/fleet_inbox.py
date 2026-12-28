@@ -1,9 +1,9 @@
-"""Optional local JSONL adapter for the planner and RSI integration contract."""
+"""Optional local JSONL adapter for the planner integration contract."""
 
 import asyncio
 import json
 
-from uav_search.fleet_contracts import ExecutionDirective, TaskAssignment, TaskCancel
+from uav_search.fleet_contracts import TaskAssignment, TaskCancel
 
 
 def submit_message(ports, message):
@@ -18,7 +18,7 @@ def submit_message(ports, message):
         if assignment.expires_at is None:
             raise ValueError('Planner assignments require an expiry')
         return ports.submit(command_id, assignment)
-    if route not in (('planner', 'TaskCancel'), ('rsi', 'ExecutionDirective')):
+    if route != ('planner', 'TaskCancel'):
         raise ValueError('Message type is not allowed for this source')
     mission_id, task_id, revision = message['task_key']
     if (not isinstance(mission_id, str) or not isinstance(task_id, str) or type(revision) is not int
@@ -26,10 +26,7 @@ def submit_message(ports, message):
         raise ValueError('Invalid task identity or reason')
     expiry = float(message['expires_at'])
     key = mission_id, task_id, revision
-    if route == ('planner', 'TaskCancel'):
-        return ports.cancel(TaskCancel(command_id, key, message['reason'], expiry))
-    return ports.directive(ExecutionDirective(command_id, key, message['action'], message['reason'], expiry,
-                                              message.get('observation_id'), message.get('uav_id')))
+    return ports.cancel(TaskCancel(command_id, key, message['reason'], expiry))
 
 
 async def follow_commands(ports, path):

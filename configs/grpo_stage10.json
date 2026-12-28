@@ -1,0 +1,12 @@
+{
+  "profile":"configs/fleet_cabinlake_hut.json",
+  "task_id":11, "scene":"CabinLake", "port":44930,
+  "pitch":-55, "origin":[-165,55,-35], "step_m":4, "ticks":12,
+  "pads":[[-90,149],[-72,171],[-37,181]],
+  "sectors":{"train":[[-92,150],[-72,171],[-72,130]],"test":[[-91.2,149.2],[-71.2,170],[-51,150]]},
+  "seed":102512, "test_seed":102513, "test_starts":24,
+  "horizon":4, "group_size":8, "groups":4, "rounds":20, "epochs":3,
+  "candidates":6, "verify":3, "branches":8,
+  "policy_lr":0.002, "preference_weight":0.3, "credit_weight":0.2,
+  "criterion":"First valid detector hit per team step; break simultaneous hits by sensor confidence. Error <10 m is correct. No teacher during holdout. All three aircraft act and can terminate."
+}

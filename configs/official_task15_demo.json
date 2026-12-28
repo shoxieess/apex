@@ -12,7 +12,6 @@
   "confirmation_baseline_m": 3,
   "confirmation_heading_degrees": 20,
   "candidate_cluster_radius_m": 5,
-  "verification_confidence": 0.75,
   "flight_z_limits": [
     -25,
     -10
@@ -49,13 +48,8 @@
   "scan_pitch_degrees": -45,
   "video_include_warmup": true,
   "video_playback_speed": 1,
-  "async_verification": true,
-  "verification_workers": 2,
   "vertical_obstacle_guard": true,
-  "verify_required_attributes": false,
-  "inspect_ambiguous_visual_candidates": true,
   "confirmation_position_tolerance_m": 3,
-  "verification_max_age_s": 60,
   "detector_prompt_labels": [
     "dumpster",
     "garbage bin",
@@ -63,7 +57,6 @@
     "container",
     "box"
   ],
-  "inspection_detector_min_confidence": 0.12,
   "initial_scan": true,
   "initial_scan_pitch_degrees": -25,
   "semantic_context_fallback_score": 0.1

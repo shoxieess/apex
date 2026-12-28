@@ -12,7 +12,6 @@
   "confirmation_baseline_m": 6,
   "confirmation_heading_degrees": 181,
   "candidate_cluster_radius_m": 8,
-  "verification_confidence": 0.75,
   "flight_z_limits": [
     -31,
     -23
@@ -46,14 +45,8 @@
   "scan_pitch_degrees": -45,
   "video_include_warmup": true,
   "video_playback_speed": 1,
-  "async_verification": true,
-  "verification_workers": 4,
   "vertical_obstacle_guard": true,
-  "verify_required_attributes": true,
-  "inspect_ambiguous_visual_candidates": true,
   "confirmation_position_tolerance_m": 5,
-  "verification_max_age_s": 90,
-  "inspection_detector_min_confidence": 0.12,
   "initial_scan": true,
   "initial_scan_pitch_degrees": -45,
   "semantic_context_fallback_score": 0.2,
@@ -84,9 +77,7 @@
     "container",
     "box"
   ],
-  "verification_queue_capacity": 16,
   "vertical_boundary_margin_cells": 1,
-  "inspection_recheck": true,
   "candidate_max_extent_m": 6,
   "unconfirmed_observation_timeout_s": 45,
   "approach_standoff_m": 3,
@@ -99,7 +90,6 @@
     -34,
     -14
   ],
-  "verification_sensor_context": true,
   "approach_depth_guard": true,
   "approach_cruise_z": -27,
   "inspect_structural_reference_view": true,

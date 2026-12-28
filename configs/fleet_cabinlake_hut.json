@@ -32,7 +32,6 @@
     "candidate_max_age_s": 75,
     "candidate_match_m": 6,
     "review_baseline_m": 8,
-    "min_visual_confidence": 0.75,
     "semantic_delay_s": 5
   }
 }

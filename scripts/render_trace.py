@@ -172,20 +172,21 @@ def main():
         mission = json.loads((directory / 'mission_summary.json').read_text())
     profile = json.loads((directory / 'mission_profile.json').read_text())
     paper_protocol = profile.get('paper_protocol', False)
-    control_note = ('本次直接使用发布 PPO、原始 512×512 / 90° 相机和 DINO 0.3 / 0.7 阈值；'
-                    '关闭主动扫视、动作过滤、语义航点、颜色候选与外观复核。保留已有几何和 API 兼容修正。'
-                    if paper_protocol else
-                    '本次启用配置中的主动扫视、深度动作过滤、语义记忆引导与后台外观复核；不注入额外语义延迟。')
-    if not paper_protocol:
+    historical_appearance = 'appearance_confirmed' in performance.get('acceptance_checks', {})
+    if paper_protocol:
+        control_note = ('本次直接使用发布 PPO、原始 512×512 / 90° 相机和 DINO 0.3 / 0.7 阈值。'
+                        '目标位置来自独立检测与深度投影。')
+        grounding_note = '独立 Grounding DINO 持续检测目标，检测后按 RGB-D 估计位置接近。'
+    else:
         controls = ['实时深度安全约束']
         controls += ['主动扫视'] if profile.get('active_scan_distance_m') else []
         controls += ['自动分区覆盖'] if profile.get('coverage_search') else []
         controls += ['语义记忆区域引导'] if profile.get('semantic_waypoint_control') else []
         controls += ['视觉语言候选区域提议'] if profile.get('vlm_localization') else []
-        controls += ['后台外观复核'] if profile.get('async_verification') else []
-        control_note = '本次配置启用'+ '、'.join(controls)+'；无人工语义延迟。'
-    grounding_note = ('独立 Grounding DINO 持续检测目标，检测后按 RGB-D 估计位置接近。'
-                      if paper_protocol else '独立检测与后台候选外观核对同时运行；检测确认后按视觉估计位置接近。')
+        controls += ['外观复核' if historical_appearance else '多视角检测与深度定位']
+        control_note = '本次配置启用' + '、'.join(controls) + '。'
+        grounding_note = ('独立检测与候选外观核对并行运行，确认后按估计位置接近。' if historical_appearance else
+                          '不同视角独立检测，利用深度估计位置并确认一致性。')
     reporting_manifest = {}
     root = Path(__file__).resolve().parents[1]
     for relative in ['scripts/render_trace.py', 'scripts/verify_trace.py',

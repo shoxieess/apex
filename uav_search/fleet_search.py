@@ -26,7 +26,6 @@ class SearchOptions:
     candidate_max_age_s: float = 75.
     candidate_match_m: float = 6.
     review_baseline_m: float = 8.
-    min_visual_confidence: float = .75
     semantic_period_s: float = 12.
     semantic_delay_s: float = 0.
     semantic_max_age_s: float = 150.
@@ -39,14 +38,15 @@ class SearchOptions:
                 or not 0 <= self.semantic_delay_s <= 60 or self.semantic_period_s <= 0
                 or self.semantic_max_age_s <= 0
                 or min(self.candidate_max_age_s, self.candidate_match_m, self.review_baseline_m) <= 0
-                or not all(0 < v <= 1 for v in (self.min_visual_confidence, self.detector_box_threshold,
-                                               self.detector_text_threshold))):
+                or not all(0 < v <= 1 for v in (self.detector_box_threshold, self.detector_text_threshold))):
             raise ValueError('Invalid fleet search settings')
 
 
 def load_profile(path, fleet_size=None):
     values = json.loads(Path(path).read_text())
-    return load_fleet_assignment(values, fleet_size), SearchOptions(**values.get('search', {}))
+    search = values.get('search', {}).copy()
+    search.pop('min_visual_confidence', None)  # Older saved profiles.
+    return load_fleet_assignment(values, fleet_size), SearchOptions(**search)
 
 
 class Inference:
@@ -159,7 +159,7 @@ def independent_match(opening, frame, point, options, *, allow_same_uav=False):
             >= options.review_baseline_m)
 
 
-def save_visual_evidence(output, directory, frame, proposal, verified):
+def save_visual_evidence(output, directory, frame, proposal):
     directory.mkdir(parents=True, exist_ok=True)
     evidence_path = directory / f'{frame.key}.png'
     evidence_path.write_bytes(frame.png)
@@ -172,7 +172,7 @@ def save_visual_evidence(output, directory, frame, proposal, verified):
                 camera_fov_deg=frame.target.fov, camera_id='0', rgb_size=list(frame.rgb.size),
                 point_ned=proposal['point'], detector_box=proposal['box'],
                 detector_confidence=proposal['confidence'], detector_phrase=proposal['detector_phrase'],
-                verification=verified, rgb=str(evidence_path.relative_to(output)), depth=str(depth_path.relative_to(output)))
+                rgb=str(evidence_path.relative_to(output)), depth=str(depth_path.relative_to(output)))
 
 
 def bearing(start, end):
@@ -216,7 +216,6 @@ class FleetSearch:
         self.active = set(self.vehicles)
         self.assignments = [task]
         self.revision_holds = {}
-        self.pause_holds = set()
         self.budget_done = False
         self.started_at = math.inf
         self.deadline = math.inf
@@ -242,8 +241,8 @@ class FleetSearch:
         return completed_confirmation or self.approach_result is not None or self.budget_done
 
     def dispatch_blocked(self, name):
-        return (self.stopped() or self.ports.is_paused(name) or self.ports.pending_revision is not None
-                or self.ports.review_request is not None or name not in self.active or name in self.faults)
+        return (self.stopped() or self.ports.pending_revision is not None
+                or name not in self.active or name in self.faults)
 
     def set_sharing(self, name, online, reason):
         if online and name in self.faults:
@@ -301,7 +300,7 @@ class FleetSearch:
         self.last_review_frame.clear()
         self.revision_holds.clear()
         self.ports.resolve_revision(True, 'vehicles_held_and_constraints_valid')
-        self.ports.progress('paused' if self.ports.paused else 'searching', uav_ids=sorted(self.active))
+        self.ports.progress('searching', uav_ids=sorted(self.active))
 
     def validate_revision(self, revised):
         if (time.monotonic() >= self.started_at + revised.timeout_s
@@ -317,33 +316,6 @@ class FleetSearch:
             if any(uav.separation(region) < revised.min_separation_m for region in reserved):
                 return 'conflict_with_parked_vehicle_partition'
         return None
-
-    def apply_review_request(self):
-        request = self.ports.review_request
-        self.ports.review_request = None
-        opening = (self.review.opening if self.review else
-                   self.confirmation['evidence'][0] if self.confirmation else None)
-        reason = None
-        if request.task_key != self.task.key or time.time() >= request.expires_at:
-            reason = 'expired_or_superseded'
-        elif not opening or request.observation_id not in (None, opening['observation_id']):
-            reason = 'candidate_unavailable'
-        elif time.monotonic() - opening['captured_monotonic'] >= self.options.candidate_max_age_s:
-            reason = 'candidate_expired'
-        else:
-            peers = sorted(self.active - self.faults.keys() - {opening['uav_id']})
-            owner = request.uav_id or (peers[0] if peers else None)
-            if owner not in peers:
-                reason = 'independent_reviewer_unavailable'
-        if reason:
-            self.ports.emit('review_request_rejected', command_id=request.command_id, reason=reason)
-            return
-        if self.review:
-            self.last_review_frame.pop(self.review.review_id, None)
-        self.review = None
-        self.approach = self.confirmation = self.approach_result = None
-        self.assign_review(owner, opening, request.command_id)
-        self.ports.emit('review_request_effective', command_id=request.command_id, review_id=self.review.review_id)
 
     async def capture(self, name):
         self.frames[name] += 1
@@ -404,8 +376,6 @@ class FleetSearch:
         return False
 
     async def detect_and_verify(self, frame, review, task):
-        from uav_search.mission import verify_candidate
-
         loop = asyncio.get_running_loop()
         try:
             proposals = await loop.run_in_executor(self.detection_pool, self.inference.detect, frame,
@@ -431,27 +401,17 @@ class FleetSearch:
                 age = time.monotonic() - frame.captured_at
                 if age >= self.options.candidate_max_age_s:
                     return
-                verified = await asyncio.to_thread(verify_candidate, frame.rgb, proposal['box'], task.description)
-                if task is not self.task:
-                    self.ports.emit('detection_discarded', observation_id=frame.key, source_task_key=task.key)
+                if self.accept_evidence(frame, proposal, review):
                     return
-                self.ports.emit('appearance_result', uav_id=frame.uav_id, observation_id=frame.key,
-                                review_id=review.review_id if review else None, match=verified['match'],
-                                confidence=verified['confidence'], reason=verified['reason'])
-                if (verified['match'] and verified['confidence'] >= self.options.min_visual_confidence
-                        and time.monotonic() - frame.captured_at < self.options.candidate_max_age_s
-                        and not self.dispatch_blocked(frame.uav_id)):
-                    if self.accept_evidence(frame, proposal, verified, review):
-                        return
         except Exception as error:
             self.ports.emit('detection_unavailable', uav_id=frame.uav_id, reason=str(error))
 
-    def accept_evidence(self, frame, proposal, verified, review):
+    def accept_evidence(self, frame, proposal, review):
         now = time.monotonic()
         if self.confirmation or review is not self.review or review and now >= review.expires_at:
             return False
         peers = sorted(self.active - self.faults.keys() - {frame.uav_id})
-        evidence = save_visual_evidence(self.output, self.output / 'evidence', frame, proposal, verified)
+        evidence = save_visual_evidence(self.output, self.output / 'evidence', frame, proposal)
         if review:
             first = review.opening
             self.confirmation = dict(estimate_ned=np.mean([first['point_ned'], evidence['point_ned']], axis=0).tolist(),
@@ -537,7 +497,7 @@ class FleetSearch:
         self.ports.emit('approach_movement', uav_id=name, review_id=approach.review_id,
                         before_ned=frame.position.tolist(), intended_ned=endpoint.tolist(), after_ned=end.tolist(),
                         blocked=reason, observation_id=frame.key)
-        if approach is not self.approach or self.ports.pending_revision or self.ports.review_request:
+        if approach is not self.approach or self.ports.pending_revision:
             return frame
         if reason:
             self.finish_approach(reason, end)
@@ -547,13 +507,13 @@ class FleetSearch:
             return await self.capture(name)
         return frame
 
-    def search_heading(self, frame, snapshot, local_snapshot, vehicle, previous, blocked, probabilities):
+    def search_heading(self, frame, snapshot, local_snapshot, region, previous, blocked, probabilities):
         scores = []
         affected = 0
         for action, turn in enumerate((0., -90., 90., 180.)):
             heading = frame.yaw_deg + turn
             endpoint = endpoint_at(frame.position, heading, self.options.step_m, self.task.cruise_z)
-            if not vehicle.aircraft.contains(endpoint, margin=1.5):
+            if not region.contains(endpoint, margin=1.5):
                 continue
             view_ahead = endpoint_at(frame.position, heading, self.options.step_m + 12, self.task.cruise_z)
             novelty = self.memory.score(snapshot, endpoint, view_ahead)
@@ -565,7 +525,8 @@ class FleetSearch:
             scores.append((novelty + .35 * probabilities[action] + launch_bonus - repeat_cost - block_cost, heading))
         return (max(scores)[1] if scores else None), probabilities.tolist(), affected
 
-    async def search(self, name, vehicle, frame, previous, blocked, *, task_attraction=None, policy_task=None):
+    async def search(self, name, vehicle, frame, previous, blocked, *, task_attraction=None, policy_task=None,
+                     search_region=None):
         now = time.monotonic()
         snapshot = self.memory.snapshot(name, now)
         local = self.memory.snapshot(name, now, include_peers=False)
@@ -576,7 +537,8 @@ class FleetSearch:
         else:
             probabilities, worker_evidence = await self.fleet_policy.probabilities(name, inputs)
             worker_evidence.pop('uav_id')
-        heading, probabilities, peer_scores = self.search_heading(frame, snapshot, local, vehicle, previous, blocked,
+        region = search_region or vehicle.aircraft
+        heading, probabilities, peer_scores = self.search_heading(frame, snapshot, local, region, previous, blocked,
                                                                  probabilities)
         self.ports.emit('search_decision', uav_id=name, map_version=snapshot.version, sources=snapshot.sources,
                         peer_only_voxels=snapshot.peer_only_voxels, peer_changed_action_scores=peer_scores,
@@ -589,6 +551,8 @@ class FleetSearch:
                 or abs(heading_error(frame.yaw_deg, heading)) > 8):
             return frame
         endpoint = endpoint_at(frame.position, frame.yaw_deg, self.options.step_m, self.task.cruise_z)
+        if search_region and (not region.contains(frame.position) or not region.contains(endpoint, margin=1.5)):
+            return frame
         end, reason = await self.rpc(name, vehicle.move, frame, endpoint)
         moved = float(np.linalg.norm(end[:2] - frame.position[:2]))
         if reason is None and moved >= .8:
@@ -599,9 +563,10 @@ class FleetSearch:
             reason = 'insufficient_displacement'
         if reason:
             blocked.append(endpoint)
-        self.ports.emit('movement', uav_id=name, before_ned=frame.position.tolist(), after_ned=end.tolist(),
-                        intended_ned=endpoint.tolist(), actual_horizontal_m=moved, blocked=reason,
-                        map_version=snapshot.version, observation_id=frame.key)
+        motion = dict(uav_id=name, before_ned=frame.position.tolist(), after_ned=end.tolist(),
+                      intended_ned=endpoint.tolist(), actual_horizontal_m=moved, blocked=reason,
+                      map_version=snapshot.version, observation_id=frame.key)
+        self.ports.emit('movement', **motion)
         if reason is not None:
             return frame
         if self.fleet_policy is not None:
@@ -670,7 +635,6 @@ class FleetSearch:
                             initial_contact_ns=vehicle.initial_contact_ns)
             frame = await self.capture(name)
             steps = 0
-            pause_reported = False
             last_task = self.task
             while not self.stopped() and name not in self.faults:
                 if self.ports.pending_revision:
@@ -683,28 +647,9 @@ class FleetSearch:
                     blocked.clear()
                     if name in self.active:
                         frame = await self.capture(name)
-                if self.ports.review_request:
-                    self.apply_review_request()
                 if name not in self.active:
                     await asyncio.sleep(.2)
                     continue
-                if self.ports.is_paused(name):
-                    if not pause_reported:
-                        await self.rpc(name, vehicle.hover)
-                        self.ports.emit('pause_effective', uav_id=name)
-                        pause_reported = True
-                        self.pause_holds.add(name)
-                        if self.active <= self.pause_holds | self.faults.keys():
-                            self.ports.progress('paused')
-                    await asyncio.sleep(.2)
-                    continue
-                if pause_reported:
-                    self.ports.emit('resume_effective', uav_id=name)
-                    self.pause_holds.discard(name)
-                    if self.ports.phase == 'paused':
-                        self.ports.progress('approaching' if self.approach else 'reviewing' if self.review else 'searching')
-                    frame = await self.capture(name)
-                    pause_reported = False
                 if self.approach:
                     if self.approach.owner != name:
                         await asyncio.sleep(.2)
@@ -808,8 +753,7 @@ class FleetSearch:
                 handle.flush()
                 if positions and time.monotonic() >= next_health:
                     now = time.monotonic()
-                    self.ports.emit('health_snapshot', phase=self.ports.phase, paused=self.ports.paused,
-                                    paused_uavs=sorted(self.ports.paused_uavs),
+                    self.ports.emit('health_snapshot', phase=self.ports.phase,
                                     remaining_s=max(0., self.deadline - now), map_version=self.memory.version,
                                     positions_ned={name: point.tolist() for name, point in positions.items()},
                                     moves=self.moves.copy(), faults=self.faults.copy())
@@ -826,10 +770,6 @@ class FleetSearch:
             self.ports.finalizing = True
             if self.ports.pending_revision:
                 self.ports.resolve_revision(False, 'task_stopped_before_handoff')
-            if self.ports.review_request:
-                self.ports.emit('review_request_rejected', command_id=self.ports.review_request.command_id,
-                                reason='task_stopped_before_review')
-                self.ports.review_request = None
             self.ports.progress('finalizing')
             await asyncio.gather(*self.detectors.values(), *self.semantic_jobs.values())
         finally:

@@ -85,6 +85,7 @@ class Vehicle:
         self.client = None
         self.controlled = False
         self.initial_contact_ns = 0
+        self.translation_speed_mps = 2.5
         self.fov = {}
 
     def connect(self):
@@ -170,7 +171,8 @@ class Vehicle:
         image = Image.open(io.BytesIO(rgb.image_data_uint8)).convert('RGB')
         target_view, forward_view = self._depth_view(target, '0'), self._depth_view(forward, '1')
         if any(np.linalg.norm(view.position.to_numpy_array() - position) > 2 for view in (target_view, forward_view)):
-            raise ObservationSyncError(f'Camera/vehicle pose disagreement for {self.name}')
+            raise ObservationSyncError(f'Camera/vehicle pose disagreement for {self.name}: '
+                                       f'{target_view.position.to_numpy_array()} vs {position}')
         return Observation(self.aircraft.uav_id, sequence, started_at, target.time_stamp,
                            image, rgb.image_data_uint8, target_view, forward_view, position, yaw)
 
@@ -189,7 +191,7 @@ class Vehicle:
         if reason:
             return position, reason
         local = endpoint - self.offset
-        reached = self.client.moveToPositionAsync(*local.tolist(), 2.5, timeout_sec=10,
+        reached = self.client.moveToPositionAsync(*local.tolist(), self.translation_speed_mps, timeout_sec=10,
                                                   yaw_mode=airsim.YawMode(False, yaw), vehicle_name=self.name).get()
         if self.collided():
             raise VehicleContact(f'{self.name} reported a collision during translation')

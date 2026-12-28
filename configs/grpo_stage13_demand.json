@@ -1,0 +1,12 @@
+{
+  "status": "Additional mechanism audit specified after primary aggregate results, before the following paired effects were calculated. No new training.",
+  "unit": "One frozen seed, test geometry, channel forecast and B leg. Average over all four targets and exact conditional suffix.",
+  "partial": "Compare two singleton archives that BOTH lack the tested B evidence. Vary no other initial variable. Use old C and A distributions even for off-policy choices of B.",
+  "effect": "Expected net team utility of that leg minus holding. Recompute delivery feedback and all downstream actions for each fork.",
+  "material_gap": 0.08,
+  "reversal_margin": 0.02,
+  "direction": "Among large gaps, check whether B assigns higher probability to the identical flight in the history with the higher effect. Ties are separate. Count sign reversals in the full eligible set.",
+  "greedy": "In reversal cases also count taking the leg when profitable and avoiding it when costly. Report when another action is even better.",
+  "known": "For the B leg chosen without prior evidence, compare the same flight when its dimension is already available.",
+  "specialization": "For every leg under each missing singleton context test whether it improves on holding after C has had a chance to compensate."
+}

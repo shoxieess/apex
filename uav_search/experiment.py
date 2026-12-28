@@ -128,8 +128,11 @@ def assess_experiment(directory):
     views = confirmed[-1]['views'] if confirmed else []
     baseline = min((float(np.linalg.norm(np.array(a['position'])-b['position']))
                     for i,a in enumerate(views) for b in views[i+1:]), default=0.)
-    positives = [e for e in kind('candidate_verified') if e.get('match') is True
-                 and e.get('confidence',0) >= profile['verification_confidence']]
+    grounding = kind('candidate_grounding_assessed')
+    historical_appearance = bool(profile.get('verification_confidence')) and not grounding
+    candidates = kind('candidate_verified') if historical_appearance else grounding
+    positives = [e for e in candidates if e.get('match') is True
+                 and (not historical_appearance or e.get('confidence', 0) >= profile['verification_confidence'])]
     segments = kind('target_approach_segment')
     populated = False
     if (directory / 'latest_maps.npz').exists():
@@ -138,7 +141,7 @@ def assess_experiment(directory):
     observed_starts = kind('initial_observation_climb')
     original_spawn_used = bool(observed_starts and np.allclose(
         observed_starts[0]['start'], official['start_position'], atol=.01, rtol=0))
-    structure_supported = (not profile.get('verify_required_attributes') or
+    structure_supported = (not historical_appearance or not profile.get('verify_required_attributes') or
         bool(views) and all(any(
             np.linalg.norm(np.asarray(e.get('view',{}).get('position',[1e9]*3))-view['position'])<.01
             and all(e.get('evidence',{}).get(k) is True for k in ['material_match','structure_match','placement_match'])
@@ -169,6 +172,7 @@ def assess_experiment(directory):
     return {'success':success, 'task_id':task['task_id'], 'checks':checks,
             'appearance_confirmation_baseline_m':baseline, 'confirmation_views':views,
             'positive_checks':positives, 'approach_segments':segments,
+            'candidate_checks':candidates, 'historical_appearance':historical_appearance,
             'metrics':metrics, 'official_task':task, 'profile':profile,
             'events':events, 'failure_is_not_complete':True}
 
@@ -199,7 +203,10 @@ def write_experiment_report(directory):
     maps = kind('semantic_map_committed')
     choices = kind('action_selected')
     reused = sum(choices[i]['map_version']==choices[i-1]['map_version'] for i in range(1,len(choices)))
-    rejected = [e for e in kind('candidate_verified') if not e.get('match')]
+    rejected = [e for e in result['candidate_checks'] if not e.get('match')]
+    method = '外观核对' if result['historical_appearance'] else 'RGB-D 检测与定位'
+    first_check_purpose = ('确认候选的外观与官方描述相符。' if result['historical_appearance']
+                           else '用开放词汇检测和深度获取候选目标的三维位置。')
     search_action = ('根据初始位姿与地图可用范围自动生成覆盖区域，逐区移动并从不同朝向、俯视角检查。'
                      '每步实际计算 PPO 的局部动作建议，覆盖调度与实时深度约束决定最终执行动作；遇到障碍时脱困或跳过不可达区域。'
                      if profile.get('coverage_search') else
@@ -213,26 +220,27 @@ def write_experiment_report(directory):
             '避免小箱体被大棚顶挤出候选列表；颜色区域只作为待观察候选，不算目标识别。')
     if profile.get('scan_finish_unconfirmed'):
         search_action += ' 未确认的近看提示不会提前打断整轮扫视，扫视完成后再观察选中的候选。'
-    if profile.get('inspection_recheck'):
+    if result['historical_appearance'] and profile.get('inspection_recheck'):
         search_action += ' 细节不足的小型候选可先提出近看请求；近看提示不计入目标确认，随后仍需正式外观核对。'
     if profile.get('require_depth_walls'):
         search_action += ' 结合颜色表面与真实深度法向检查侧壁，排除绿色平面；正式确认必须有同一三维候选的侧壁证据。'
     if profile.get('track_visual_candidates'):
-        search_action += ' 近看时把已有三维候选投影到新画面，结合新深度继续跟踪并独立核对外观。'
+        search_action += ' 近看时把已有三维候选投影到新画面，结合新深度继续跟踪并独立检测。'
     if profile.get('inspect_structural_reference_view'):
         search_action += (' 对已提出近看请求且有真实侧壁证据的疑似箱体，保存本轮观察位姿，沿该观察射线靠近取景，'
-            '必要时尝试侧向换位。该动作只获取更清晰的新观察，不增加确认次数，也不改变外观复核门槛。')
+            '必要时尝试侧向换位。该动作只获取更清晰的新观察，不增加确认次数，且不改变独立观测要求。')
     search_action += (' 除独立 DINO 检测外，视觉语言模型可提出真实图像中的候选区域，再由实际深度定位。区域提议不算确认。')
     second_view_action = '控制器朝视觉估计区域进行受深度约束的观察接近，持续采集新画面并重新检测、核对；两个观察位置必须达到配置的平移基线要求。'
     reference_runs = kind('reference_observation_started')
-    if any(e.get('purpose','appearance_confirmation')=='appearance_confirmation' for e in reference_runs):
-        second_view_action = ('保存本轮首次通过外观核对时的实际相机位姿，依照该观察射线生成新的观察位置，'
+    if any(e.get('purpose', 'appearance_confirmation') in ('appearance_confirmation', 'grounding_confirmation')
+           for e in reference_runs):
+        second_view_action = ('保存本轮首次确认时的实际相机位姿，依照该观察射线生成新的观察位置，'
             '必要时尝试侧向换位。移动前用实时深度检查路径，换位后恢复首次观察的镜头朝向，采集新画面并重新核对。'
             '观察位置来自本轮视觉记忆，未使用标注目标航点；至少达到配置的平移基线才能计为第二次确认。')
     elif any(e.get('purpose')=='unconfirmed_structural_observation' for e in reference_runs):
         second_view_action = ('控制器根据本轮疑似箱体的实际观察位姿，沿观察射线靠近取景，必要时尝试侧向换位，'
-            '每次移动前检查深度净空。不同实际位置采集的新画面分别进行正式外观复核；'
-            '首次与第二次通过的核对可以发生在同一轮主动取景过程中。近看提示和侧壁证据不计作外观确认。')
+            '每次移动前检查深度净空。不同实际位置采集的新画面分别进行独立确认；'
+            '首次与第二次通过的核对可以发生在同一轮主动取景过程中。近看提示和侧壁证据不计作目标确认。')
     failed_reobservations=[e for e in kind('reference_observation_finished') if e.get('confirmed') is False]
     if (first_positive and last_positive and failed_reobservations
         and any(first_positive['time']<e['time']<last_positive['time'] for e in failed_reobservations)):
@@ -256,17 +264,17 @@ def write_experiment_report(directory):
         {'name':'主动搜索与排除干扰', 'done':checks['search_and_policy_executed'], 'time':f"首次确认前：{timestamp(first_positive)}",
          'purpose':'从遮挡场景中发现候选，同时避免把相似物当成目标。',
          'action':search_action,
-         'outcome':f"实际完成 {len(kind('panorama_view'))} 次定向观察、{metrics['detector_cycles']} 轮独立检测，有 {len(rejected)} 次外观复核未接受候选。"
+         'outcome':f"实际完成 {len(kind('panorama_view'))} 次定向观察、{metrics['detector_cycles']} 轮独立检测，有 {len(rejected)} 次候选检查未取得独立确认。"
                    +(f"到达 {len(kind('coverage_region_reached'))} 个覆盖观察区域，遇到 {len(kind('coverage_region_skipped'))} 个不可达区域。" if profile.get('coverage_search') else '')
                    +'目标确认后转入接近，不再继续遍历无关区域。'},
-        {'name':'首次目标外观确认', 'done':first_positive is not None, 'time':timestamp(first_positive),
-         'purpose':'确认候选的外观与官方描述相符。',
+        {'name':'首次候选确认', 'done':first_positive is not None, 'time':timestamp(first_positive),
+         'purpose':first_check_purpose,
          'action':'对真实相机候选提供带框上下文和干净放大裁剪，核对材质、封闭箱体与盖体、放置关系；排除棚顶和面板，不臆造不可见的轮子或铰链；用候选中心附近的真实深度反投影得到观察目标点。',
-         'outcome':f"首次通过外观核对，置信度 {first_positive['confidence']:.2f}；此时仅获得一次有效核对，仍须另一位置的有效复核。" if first_positive else '尚无通过的目标确认。'},
+         'outcome':f"首次通过{method}，置信度 {first_positive['confidence']:.2f}；此时仅获得一次有效核对，仍须另一位置的有效复核。" if first_positive else '尚无通过的目标确认。'},
         {'name':'改变位置并再次确认', 'done':checks['two_positive_appearance_checks'] and checks['genuinely_different_observing_positions'], 'time':timestamp(last_positive),
          'purpose':'从新的实际观察位置复核，避免依赖同一帧或只转动镜头。',
          'action':second_view_action,
-         'outcome':f"同一目标获得两次通过的外观核对，实际相机位置相距 {result['appearance_confirmation_baseline_m']:.2f} m。" if checks['two_positive_appearance_checks'] else '尚未取得足够的独立位置确认。'},
+         'outcome':f"同一目标获得两次通过的{method}，实际相机位置相距 {result['appearance_confirmation_baseline_m']:.2f} m。" if checks['two_positive_appearance_checks'] else '尚未取得足够的独立位置确认。'},
         {'name':'安全接近目标', 'done':checks['three_stage_final_approach_completed'] and checks['actual_final_distance_under_10m'], 'time':timestamp(kind('target_approach_finished')[-1] if kind('target_approach_finished') else None),
          'purpose':'把视觉确认转化为实际到达目标附近。',
          'action':approach_action,
@@ -287,7 +295,7 @@ def write_experiment_report(directory):
     # The chart must exist before it is embedded, including on the first export.
     plot_flow(directory, samples, result, start)
     images = []
-    all_verified = kind('candidate_verified')
+    all_verified = result['candidate_checks']
     for ordinal,event,display,context in confirmation_crops(directory,[first_positive,last_positive],all_verified):
         images.append(f'<figure><img src="{display}" alt="第 {ordinal+1} 次确认的真实目标裁剪"><figcaption>第 {ordinal+1} 次确认 · {timestamp(event)} · confidence {event["confidence"]:.2f} · 真实画面裁剪放大</figcaption><details><summary>展开完整相机画面</summary><img src="{context}" alt="第 {ordinal+1} 次确认的完整带框上下文"></details></figure>')
     stage_html = ''.join(f'''<section id="stage-{i+1}"><div class="phase">阶段 {i+1} · {s['time']} · {'完成' if s['done'] else '未完成'}</div>
@@ -299,7 +307,7 @@ def write_experiment_report(directory):
         'target_scale_supported_by_actual_depth':'实际深度支持合理箱体尺度',
         'camera_and_semantic_memory_initialized':'真实相机与三维记忆',
         'search_and_policy_executed':'实际搜索和动作推理',
-        'two_positive_appearance_checks':'同一目标两次外观确认',
+        'two_positive_appearance_checks':'同一目标两次独立确认',
         'genuinely_different_observing_positions':'不同实际位置观察',
         'three_stage_final_approach_completed':'三段最终接近全部执行',
         'actual_final_distance_under_10m':'最终实际距离小于 10 m',
@@ -369,7 +377,7 @@ html{{background:#fff;color-scheme:light}}body{{max-width:1120px;margin:38px aut
 <p><a href="experiment_summary.json">下载流程与验收摘要</a> · <a href="experiment_path.png">下载实际实验路径图</a></p>
 <div class="chapters">{chapter_html}</div>
 <p class="phase">章节时刻按飞行记录计；视频录制与飞行记录的起点有不足 1 秒偏差。证据图的采集早于异步复核返回，静帧分别注明采集和通过时刻。流程视频由本次成功实验的已有录像整理，未重新飞行。</p>
-<p>本次采用发布 PPO、三模块异步架构及工程控制：主动观察、深度安全约束、视觉语言候选区域提议和两次位置确认。图像区域提议补足小目标漏检，候选必须单独通过外观复核，才能进入最终接近。目标标注仅用于结果验收，不参与航点或动作选择。这是经过调试的单任务工程演示，不是原论文策略的性能复现或无偏成功率测试。主循环步数不包含额外的主动观察与最终接近指令，完整运动均计入实际轨迹及视频。</p>
+<p>本次采用发布 PPO、三模块异步架构及工程控制：主动观察、深度安全约束、视觉语言候选区域提议和两次位置确认。图像区域提议补足小目标漏检，候选必须在不同观察位置通过{method}，才能进入最终接近。目标标注仅用于结果验收，不参与航点或动作选择。这是经过调试的单任务工程演示，不是原论文策略的性能复现或无偏成功率测试。主循环步数不包含额外的主动观察与最终接近指令，完整运动均计入实际轨迹及视频。</p>
 <blockquote>{escape(task['description'])}</blockquote>
 <h2 id="success-evidence">成功证据</h2><div class="photos">{''.join(images)}</div>
 <p>两次确认的实际位置基线为 {result['appearance_confirmation_baseline_m']:.2f} m；最终距离是机体实际终点与独立目标标注之间的三维距离，包含高度差。</p>

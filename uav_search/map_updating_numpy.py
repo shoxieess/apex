@@ -150,7 +150,7 @@ def map_update(attraction_map, exploration_map, prepared_masks, attraction_score
 
     return new_attraction_map, new_exploration_map, 0
 
-def map_update_simple(attraction_map, exploration_map, prepared_masks, attraction_scores, start_position, depth_image, camera_fov, camera_position, camera_orientation, ori):
+def map_update_simple(attraction_map, exploration_map, prepared_masks, attraction_scores, start_position, depth_image, camera_fov, camera_position, camera_orientation, ori, *, winner_ids=None):
     depth_image = depth_image
     camera_fov = camera_fov
     image_shape = (depth_image.shape[0], depth_image.shape[1])
@@ -197,6 +197,8 @@ def map_update_simple(attraction_map, exploration_map, prepared_masks, attractio
         if min_depth_in_frame < stored_depth or stored_depth < 0:
             new_attraction_map[gx, gy, gz, 1] = min_depth_in_frame
             new_attraction_map[gx, gy, gz, 0] = attraction_scores[winner_object_id]
+            if winner_ids is not None:
+                winner_ids[gx, gy, gz] = winner_object_id
     
     VIEW_DEPTH = 30.0
     VIEW_HEIGHT = 20.0

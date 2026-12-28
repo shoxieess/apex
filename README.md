@@ -13,6 +13,68 @@ uv run --locked python -m uav_search.cli fleet-check --fleet-size 5 --output out
 
 ### LLM 全局规划接口
 
+`--objective` 接收任务目标。LLM 根据已知站点、搜索区和平台能力生成 DAG。每个节点声明动作、所需能力、前置节点、输入和交付结果。下游节点的输入可引用前置节点的实际交付结果。
+
+```bash
+uv run --locked python -m uav_search.global_planner plan \
+  --objective '巡检泵站，读取水位并检查设备有无异常升温' \
+  --catalog configs/mission_pump_station_example.json --output outputs/pump-station
+```
+
+泵站目录提供联调示例。A 先到已知观察位，再由同一架飞机调用 APEX 搜索位置未知的水尺。C 并行对已知位置的配电柜做热检。B 收到仍有效且可达的水尺坐标后，前往可读视角，拍照并识别读数。汇总服务等待水位读数和热检结果。
+
+- `mission_plan.json` 保存目标和 DAG。调度器按节点所需能力、可达区和平台状态匹配执行者，每个平台同时执行一个节点。可通过 `platform_status.json` 更新当前可用性，文件格式为 `{"A": true, "B": false}`。执行 `global_planner dispatch --output outputs/pump-station` 可重新判断就绪节点。
+- 执行模块从 `dispatch/<platform_id>/<step_id>.json` 读取分派，按 `executor` 和 `action` 路由。执行端回传包含原任务的 `schema_version`、`dispatch_id`、`step_id`、`platform_id` 的 JSON，以及 `status` 和 `outputs`。失败回执使用 `status: "failed"`、空的 `outputs` 和 `reason`。
+- `arrival` 携带站点 ID、实际到达坐标和坐标系。APEX 的 `localization` 携带估计位置 `position`、`coordinate_system`、采集时刻 `observed_at`（Unix 秒）和 `evidence_ref`。读取任务在执行前核对分派携带的 `valid_until`。过期定位、不可达定位或失败回执会阻止依赖任务启动。
+- `reading` 包含 `value`、`unit` 和原图的 `evidence_ref`，`thermal` 包含热图的 `evidence_ref` 和 `anomalies`，`photo` 与 `report` 携带各自产物的 `evidence_ref`。
+
+```bash
+uv run --locked python -m uav_search.global_planner feedback \
+  --output outputs/pump-station --result path/to/executor-result.json
+```
+
+APEX 执行入口为 `uav_search.dag_flight.execute_apex_search(pilot, assignment)`，由平台在已启用的 AirSim 机队运行时调用。它使用任务里的目标描述和搜索区执行搜索，返回可提交给调度器的定位回执。航点、拍照、读数、热检和报告节点通过各自的执行器接口接入。
+
+当前搜索入口使用检测与深度定位。单机工程模式可用多视角一致性确认，机队和 DAG 复核使用跨机几何一致性。本页历史演示中的 Qwen 候选外观核验只描述当时的运行。
+
+### 三机搜索与接收方信息需求
+
+第十三次实验把采集线索、交付证据、接收回执和最终定位分开核验。用项目的 JEV 教师判断接收方还可能选择哪些目标，筛出需要条件积分的飞行动作，再以团队回报训练三机。见[实验记录](docs/grpo-stage13.md)、[方法与相关工作](docs/jev-analysis/receiver-grpo.md)和[离线复核与复现](docs/grpo-stage13-run.md)。
+
+之前的实验依次检查了[同一动作在不同历史中的作用](docs/grpo-stage9.md)、[三机联合训练](docs/grpo-stage10.md)、[异构双信标搜索](docs/grpo-stage11.md)和[教师筛选的局限](docs/grpo-stage12.md)。
+
+### 双机 GRPO 与百炼逐动作评分
+
+第八阶段用双机交接实验干预共享地图，检查队友决策及定位结果。见[实验报告](docs/grpo-stage8.md)和[交互式证据记录](outputs/grpo_stage8/report.html)。
+
+第七阶段在联合搜索后分别替换提供地图线索与利用线索的动作，用各自的重飞结果训练共享策略。保留 APEX 建图和最终定位。运行记录、复现条件和分角色信用见[双端反事实实验](docs/grpo-stage7.md)。
+
+第六阶段使用 APEX 的 Qwen 语义建图和单目标定位，从保存的双机运动状态替换关键中间动作。训练、重复验证、审计和派生权重见[动作替换实验](docs/grpo-stage6.md)。
+
+共享地图证据链的训练与回放见[协同动作归因实验](docs/grpo-chain-credit.md)。第五阶段使用 `uav_search.grpo_stage5`，从第四阶段权重续训。第五阶段的训练与评估采用 Grounding DINO、深度投影和跨机几何配对。
+
+训练入口直接使用 CabinLake 双机搜索配置。自然语言规划、DAG 派发和在线 PPO 入口保持独立。将工作空间域名和密钥放在本机 `.env` 的 `BAILIAN_DECISION_API_HOST` 和 `BAILIAN_DECISION_API_KEY`，域名形如 `ws-xxx.cn-beijing.maas.aliyuncs.com`。百炼模式会向该服务发送任务描述和联合轨迹，按动作计请求。仅跑纯 GRPO 时指定 `--modes baseline`。
+
+```bash
+uv run --locked python -m uav_search.train_fleet --algorithm grpo \
+  --output outputs/grpo_pilot --modes baseline hand bailian \
+  --train-episodes 4 --episodes-per-update 4 --eval-episodes 1 \
+  --steps 4 --seconds 100 --teacher-weight 0.25 --detector-device cuda
+```
+
+每次使用新的输出目录。首组共用同一份冻结策略采样，后续各模式分别用各自更新后的权重采样，每组固定起始航向扰动。共享策略读取三层地图和各机局部裁剪、位姿、分区与队友特征，逐机裁剪概率比。百炼 `decision-model` 回看完整轨迹，组内有效评分只减均值，少于 4 个有效评分时该组只用团队优势。每组更新 3 轮，裁剪系数 0.2。评估使用贪心动作，无教师调用。
+
+`initial/` 保存首组轨迹、指标、网络输入及旧动作概率。各模式目录中的 `actor.pt` 为共享策略权重，`updates.json` 记录组内奖励和更新诊断，`bailian/scores-*.json` 保存逐动作评分与状态。`comparison.json` 汇总评估。短跑用于验证数据链路。评估教师收益需要多次更新、多种子和独立布局。
+
+单独验证已保存的策略时，运行以下命令。可通过 `--profile` 和 `--reference` 指向配套的任务与参考位置。
+
+```bash
+uv run --locked python -m uav_search.train_fleet --eval-actor outputs/grpo_pilot/bailian/actor.pt \
+  --output outputs/grpo_eval --eval-episodes 4 --steps 4 --seconds 100 --detector-device cuda
+```
+
+### AirSim 搜索机队 DAG
+
 ```bash
 uv run --locked python -m uav_search.global_planner plan --fleet-size 3 \
   --instruction 'A 机搜索绿屋顶木屋，B 机并行搜索木栈桥。两机搜索成功后，由 C 机复核 A 机的木屋候选。' \
@@ -50,9 +112,9 @@ uv run --locked python -m uav_search.cli fleet-dag --fleet-size 5 \
   --output outputs/fleet-dag-search
 ```
 
-DAG 的每个搜索节点分别携带目标描述和检测词。各机共享几何地图，搜索节点维护各自的目标吸引力图。经过外观核对的机载候选投影到当前节点的吸引力图，送入所分配无人机的 PPO 进程。日志记录实际 PID、任务节点及吸引力通道的摘要。
+DAG 的每个搜索节点分别携带目标描述和检测词。各机共享几何地图，搜索节点维护各自的目标吸引力图。机载检测候选用深度投影到当前节点的吸引力图，送入所分配无人机的 PPO 进程。日志记录实际 PID、任务节点及吸引力通道的摘要。
 
-搜索节点用 Grounding DINO 提议候选，结合深度定位与外观核对。覆盖型回执区分未匹配和候选发现。复核节点在候选来源与其他前置任务成功后派发。复核机在自身分区重新采集 RGB-D，检查外观、两视角距离与定位一致性。证据分别写入 `search/` 和 `verify/`。RSI 接口见 [FleetPorts](uav_search/fleet_contracts.py)。
+搜索节点用 Grounding DINO 提议候选，结合深度定位。覆盖型回执区分未匹配和候选发现。复核节点在候选来源与其他前置任务成功后派发。复核机在自身分区重新采集 RGB-D，独立检测并检查两视角基线与定位一致性。证据分别写入 `search/` 和 `verify/`。
 
 ### 分区搜索
 
@@ -65,7 +127,7 @@ uv run --locked python -m uav_search.fleet_validation outputs/fleet-cabinlake
 
 搜索沿用下文的 CabinLake、模型权重和 Qwen 配置。用 `--detector-device cpu` 可让目标检测在 CPU 上运行。任务、飞机顺序、分区和预算见 [机队配置](configs/fleet_cabinlake_hut.json)，可通过 `--fleet-profile` 指定其他配置。输出目录需为本次运行单独指定。
 
-- `fleet_result.json` 和 `evidence/` 保存目标估计、两机图像与原始深度、检测框、位姿及外观结果。
+- `fleet_result.json` 和 `evidence/` 保存目标估计、两机图像与原始深度、检测框、位姿及检测分数。
 - `fleet_events.jsonl`、`fleet_telemetry.jsonl` 和 `fleet_maps.npz` 保存任务、复核派发、逐机轨迹和按来源归属的共享地图。
 - 离线核验重算两次深度反投影，核对分区、机间距、地图共享、异步行动与复核证据，并生成 `fleet_acceptance.json` 和 `fleet_evidence.png`。
 
@@ -83,7 +145,7 @@ uv run --locked python -m uav_search.fleet_validation outputs/fleet-approach \
 
 离线参考点来自另一趟飞行的手工屋顶像素标注与 RGB-D 反投影，仅由验收器读取。原始轨迹和生效过的任务分区分别存于 `fleet_telemetry.jsonl` 和 `fleet_assignments.json`。`fleet_acceptance.json` 同时记录分区内覆盖、决策间隔和地图年龄。
 
-[FleetPorts](uav_search/fleet_contracts.py) 提供进程内的全局任务规划和 RSI 接入点。需要联调时，用 `--fleet-command-inbox` 指向已存在的本地 JSONL 文件，并逐行追加命令。消息字段和来源检查见 [JSONL 适配器](uav_search/fleet_inbox.py)。每条消息携带 `schema_version`、`source`、`kind`、`command_id` 和有效期，事件流记录受理结果及实际生效结果。任务修订在各机完成在途动作并悬停后校验当前机位，保留有效几何记忆，并使旧版候选、接近资格和吸引力结果失效。RSI 支持暂停、恢复和发起独立复核。生产环境的传输与身份认证留给后续适配器。
+[FleetPorts](uav_search/fleet_contracts.py) 提供进程内的全局任务规划接入点。需要联调时，用 `--fleet-command-inbox` 指向已存在的本地 JSONL 文件，并逐行追加命令。消息字段和来源检查见 [JSONL 适配器](uav_search/fleet_inbox.py)。每条消息携带 `schema_version`、`source`、`kind`、`command_id` 和有效期，事件流记录受理结果及实际生效结果。任务修订在各机完成在途动作并悬停后校验当前机位，保留有效几何记忆，并使旧版候选、接近资格和吸引力结果失效。生产环境的传输与身份认证留给后续适配器。
 
 ```bash
 uv run --locked python -m uav_search.cli fleet --fleet-degraded-exercise \

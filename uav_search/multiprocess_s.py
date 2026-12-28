@@ -322,7 +322,7 @@ class UAVSearchAgent:
                 geometry_reference=self.shared_detection_info.get('pending_geometry_reference')
                 geometry_used=getattr(self,'_geometry_observed_candidates',[])
                 if (self.mission_profile.get('inspect_structural_reference_view') and geometry_reference
-                    and not self.shared_detection_info.get('pending_appearance_match')
+                    and not self.shared_detection_info.get('pending_detector_match')
                     and np.linalg.norm(np.asarray(pending)-geometry_reference['candidate'])<5
                     and not any(np.linalg.norm(np.asarray(pending)-old)<8 for old in geometry_used)):
                     self._geometry_observed_candidates=geometry_used+[pending]
@@ -365,7 +365,7 @@ class UAVSearchAgent:
                 action_client.simSetCameraPose('0', airsim.Pose(airsim.Vector3r(.5, 0, 0),
                     airsim.to_quaternion(pitch, 0, np.radians(relative_camera_yaw))))
                 self.shared_detection_info['phase'] = ('inspecting appearance-matched candidate'
-                    if self.shared_detection_info.get('pending_appearance_match') else 'inspecting unconfirmed visual hypothesis')
+                    if self.shared_detection_info.get('pending_detector_match') else 'inspecting unconfirmed visual hypothesis')
             else:
                 self.shared_detection_info['phase'] = 'exploring'
 
@@ -438,7 +438,7 @@ class UAVSearchAgent:
                     self._event('safety_filter', proposed=proposed, selected=action, reason=reason)
                 if pending is not None:
                     candidate_distance = np.linalg.norm((np.asarray(pending)-state.kinematics_estimated.position.to_numpy_array())[:2])
-                    inspection_action = 0 if candidate_distance > 6 or parallax_observation else (5 if self.shared_detection_info.get('pending_appearance_match') else 1)
+                    inspection_action = 0 if candidate_distance > 6 or parallax_observation else (5 if self.shared_detection_info.get('pending_detector_match') else 1)
                     if feasible[inspection_action]:
                         action = inspection_action
                         log_entry['action_source'] = 'candidate_inspection'
@@ -586,7 +586,7 @@ class UAVSearchAgent:
             json.dump(experiment_log, f, indent=4)
         print(f"Log saved to {self.log_file}")
 
-    def _reobserve_reference(self,client,point,reference,orientation=None,purpose='appearance_confirmation'):
+    def _reobserve_reference(self,client,point,reference,orientation=None,purpose='grounding_confirmation'):
         """Acquire new real views from current-run visual observation memory."""
         from uav_search.airsim_utils import get_images
         from uav_search.visual_tracking import reference_observation_goals,relative_camera_orientation
@@ -643,7 +643,7 @@ class UAVSearchAgent:
                 return
             for goal in reference_observation_goals(point,reference,
                     offsets=self.mission_profile.get('reference_observation_offsets_m') if purpose!='appearance_confirmation' else None,
-                    include_lateral=purpose=='appearance_confirmation'):
+                    include_lateral=purpose=='grounding_confirmation'):
                 if self.shared_detection_info['detection_success']:
                     break
                 body_goal=(np.asarray(goal)-camera_offset).tolist() if orientation else goal
@@ -667,7 +667,7 @@ class UAVSearchAgent:
         def candidate_ready():
             return self.shared_detection_info.get('pending_candidate') and (
                 not self.mission_profile.get('scan_finish_unconfirmed') or
-                self.shared_detection_info.get('pending_appearance_match'))
+                self.shared_detection_info.get('pending_detector_match'))
         client.hoverAsync().join()
         state = client.getMultirotorState()
         _, _, yaw = airsim.to_eularian_angles(state.kinematics_estimated.orientation)
@@ -705,7 +705,7 @@ class UAVSearchAgent:
         self.shared_detection_info['active_panorama_view_id'] = 0
         self._event('panorama_finished')
         if (self.mission_profile.get('scan_finish_unconfirmed') and self.shared_detection_info.get('pending_candidate')
-            and not self.shared_detection_info.get('pending_appearance_match')):
+            and not self.shared_detection_info.get('pending_detector_match')):
             self.shared_detection_info['pending_candidate_expires_at']=time.monotonic()+self.mission_profile.get('unconfirmed_observation_timeout_s',45)
             self._event('hypothesis_observation_deferred_until_scan_finished',candidate=self.shared_detection_info['pending_candidate'])
         pitch = np.radians(self.mission_profile.get('camera_pitch_degrees', 0))
@@ -742,77 +742,70 @@ class UAVSearchAgent:
                 self._viewed_semantic_landmarks = visited
             client.rotateToYawAsync(heading, timeout_sec=3).join()
 
-    def _complete_appearance_check(self, pil_image, candidate, verification, active, view, tracks, captured_at=None):
-        from uav_search.mission import save_candidate, may_inspect_color_candidate
-        if self.mission_profile.get('require_depth_walls'):
-            evidence=getattr(active,'depth_wall_evidence',None)
-            retained=bool(evidence and np.linalg.norm(np.asarray(evidence['point'])-candidate['point'])<=self.mission_profile.get('confirmation_position_tolerance_m',5))
-            verification=dict(verification,model_match=verification['match'],depth_wall_verified=retained)
-            if verification['match'] and not retained:
-                verification.update(match=False,geometry_rejection='No retained depth evidence of enclosing side walls',
-                    needs_closer_view=not candidate.get('depth_wall_support',{}).get('clearly_without_walls',False),
-                    inspection_confidence=.8)
-        view=dict(view,depth_wall_support=candidate.get('depth_wall_support'))
-        inspection = self.shared_detection_info['candidate_inspections'] + 1
-        self.shared_detection_info['candidate_inspections'] = inspection
-        save_candidate(self.log_dir, inspection, pil_image, candidate, verification)
-        confirmed = active.accept(candidate['point'], view, verification)
-        support=candidate.get('depth_wall_support',{})
-        observation_priority=2 if support.get('supported') else (1 if support.get('vertical_pixels',0)>0 else 0)
-        replace_unconfirmed=(self.mission_profile.get('scan_finish_unconfirmed')
-            and self.shared_detection_info.get('active_panorama_view_id')
-            and not self.shared_detection_info.get('pending_appearance_match')
-            and observation_priority>self.shared_detection_info.get('pending_observation_priority',-1))
-        if verification.get('verification_error'):
-            active.last_inspected = None
-        if verification['match'] and verification['confidence'] >= self.mission_profile['verification_confidence']:
-            self.shared_detection_info['pending_candidate'] = candidate['point']
-            self.shared_detection_info['pending_candidate_extent_m'] = candidate.get('tracking_extent_m',candidate.get('extent_m'))
-            self.shared_detection_info['pending_candidate_confidence'] = candidate['confidence']
-            self.shared_detection_info['pending_candidate_at'] = time.monotonic()
-            self.shared_detection_info['pending_candidate_expires_at'] = time.monotonic()+self.mission_profile.get('candidate_observation_timeout_s', 45)
-            self.shared_detection_info['pending_appearance_match'] = True
-            self.shared_detection_info['pending_reference_position']=active.views[0]['position']
-            self.shared_detection_info['pending_reference_candidate']=candidate['point']
-            self.shared_detection_info['pending_reference_orientation']=active.views[0].get('camera_orientation')
-        elif ((may_inspect_color_candidate(candidate, view, verification) or
-               (self.mission_profile.get('inspect_ambiguous_visual_candidates')
-                and verification.get('needs_closer_view') and verification.get('inspection_confidence',verification['confidence']) >= .5
-                and candidate.get('proposal_source') in ('grounding_dino', 'vlm_image_region')
-                and candidate['confidence'] >= self.mission_profile.get('inspection_detector_min_confidence', .3)
-                and np.linalg.norm(np.asarray(candidate['point'])-view['position']) < self.mission_profile.get('candidate_max_range_m', 45)
-                and not verification.get('verification_error')))
-              and not getattr(active, 'inspection_attempted', False)
-              and (not self.shared_detection_info.get('pending_candidate') or replace_unconfirmed)):
-            active.inspection_attempted = True
-            self.shared_detection_info['pending_candidate'] = candidate['point']
-            self.shared_detection_info['pending_candidate_extent_m'] = candidate.get('tracking_extent_m',candidate.get('extent_m'))
-            self.shared_detection_info['pending_candidate_confidence'] = candidate['confidence']
-            self.shared_detection_info['pending_candidate_at'] = time.monotonic()
-            self.shared_detection_info['pending_candidate_expires_at'] = time.monotonic()+self.mission_profile.get('unconfirmed_observation_timeout_s',25)
-            self.shared_detection_info['pending_appearance_match'] = False
-            self.shared_detection_info['pending_observation_priority']=observation_priority
+    def _assess_candidate(self, image, candidate, track, view, tracks, captured_at):
+        from uav_search.mission import can_confirm_detection, may_inspect_color_candidate, save_candidate
+
+        profile = self.mission_profile
+        evidence = getattr(track, 'depth_wall_evidence', None)
+        retained_walls = bool(evidence and np.linalg.norm(np.asarray(evidence['point']) - candidate['point'])
+                              <= profile.get('confirmation_position_tolerance_m', 5))
+        support = candidate.get('depth_wall_support', {})
+        qualifies = can_confirm_detection(candidate, retained_walls, profile.get('require_depth_walls'))
+        view = dict(view, depth_wall_support=support)
+        prior_count = len(track.views)
+        confirmed = qualifies and track.accept(candidate['point'], view)
+        counted = len(track.views) > prior_count
+        assessment = dict(match=counted, confidence=candidate['confidence'], retained_depth_walls=retained_walls,
+                          reason=('Independent grounded detection' if counted
+                                  else 'No independent grounded detection at this viewpoint'))
+        info = self.shared_detection_info
+        inspection = info['candidate_inspections'] + 1
+        info['candidate_inspections'] = inspection
+        save_candidate(self.log_dir, inspection, image, candidate, assessment)
+
+        observation_priority = 2 if support.get('supported') else int(support.get('vertical_pixels', 0) > 0)
+        replace_unconfirmed = (profile.get('scan_finish_unconfirmed') and info.get('active_panorama_view_id')
+                               and not info.get('pending_detector_match')
+                               and observation_priority > info.get('pending_observation_priority', -1))
+        if counted:
+            timeout = profile.get('candidate_observation_timeout_s', 45)
+            info['pending_reference_position'] = track.views[0]['position']
+            info['pending_reference_candidate'] = candidate['point']
+            info['pending_reference_orientation'] = track.views[0].get('camera_orientation')
+        elif (may_inspect_color_candidate(candidate, view) and not getattr(track, 'inspection_attempted', False)
+              and (not info.get('pending_candidate') or replace_unconfirmed)):
+            timeout = profile.get('unconfirmed_observation_timeout_s', 25)
+            track.inspection_attempted = True
+            info['pending_observation_priority'] = observation_priority
             self._event('unconfirmed_visual_inspection', candidate=candidate['point'],
-                        source=candidate['proposal_source'], expires_in_s=self.mission_profile.get('unconfirmed_observation_timeout_s',25))
-        self.shared_detection_info['candidate_confirmations'] = max(len(t.views) for t in tracks)
-        self.shared_detection_info['last_candidate_verification'] = verification
-        pending=self.shared_detection_info.get('pending_candidate')
-        if (pending is not None and not self.shared_detection_info.get('pending_appearance_match')
-            and np.linalg.norm(np.asarray(pending)-candidate['point'])<5
-            and candidate.get('depth_wall_support',{}).get('supported')):
-            old=self.shared_detection_info.get('pending_geometry_reference')
-            if not old or np.linalg.norm(np.asarray(old['candidate'])-candidate['point'])>=5:
-                self.shared_detection_info['pending_geometry_reference']={
-                    'candidate':candidate['point'],'position':view['position'],
-                    'orientation':view.get('camera_orientation'),'captured_at':captured_at}
-                self._event('structural_observation_reference_saved',candidate=candidate['point'],view=view,
-                            note='Observation hypothesis only; not an appearance confirmation')
-        self._event('candidate_verified', **verification, confirmations=len(active.views), captured_at=captured_at,
-                    view=view, candidate=candidate['point'])
-        print('[Detection] Appearance check:', verification, flush=True)
+                        source=candidate['proposal_source'], expires_in_s=timeout)
+        else:
+            timeout = None
+
+        if timeout is not None:
+            now = time.monotonic()
+            info['pending_candidate'] = candidate['point']
+            info['pending_candidate_extent_m'] = candidate.get('tracking_extent_m', candidate.get('extent_m'))
+            info['pending_candidate_confidence'] = candidate['confidence']
+            info['pending_candidate_at'] = now
+            info['pending_candidate_expires_at'] = now + timeout
+            info['pending_detector_match'] = counted
+
+        info['candidate_confirmations'] = max(len(t.views) for t in tracks)
+        pending = info.get('pending_candidate')
+        if (pending is not None and not info.get('pending_detector_match')
+                and np.linalg.norm(np.asarray(pending) - candidate['point']) < 5 and support.get('supported')):
+            old = info.get('pending_geometry_reference')
+            if not old or np.linalg.norm(np.asarray(old['candidate']) - candidate['point']) >= 5:
+                info['pending_geometry_reference'] = {
+                    'candidate': candidate['point'], 'position': view['position'],
+                    'orientation': view.get('camera_orientation'), 'captured_at': captured_at}
+                self._event('structural_observation_reference_saved', candidate=candidate['point'], view=view)
+        self._event('candidate_grounding_assessed', **assessment, confirmations=len(track.views),
+                    captured_at=captured_at, view=view, candidate=candidate['point'])
         if confirmed:
-            self._event('target_confirmed', candidate=candidate['point'], views=active.views,
-                        depth_wall_evidence=getattr(active,'depth_wall_evidence',None))
+            self._event('target_confirmed', candidate=candidate['point'], views=track.views,
+                        depth_wall_evidence=getattr(track,'depth_wall_evidence',None))
             return np.asarray(candidate['point'])
         return None
 
@@ -836,47 +829,13 @@ class UAVSearchAgent:
             track = CandidateTrack(self.mission_profile)
         tracks = [track] if track is not None else []
         ground_height = None
-        verifier = None
-        negative_cache = []
         last_localized_view = None
         last_localized_at = -float('inf')
         last_localized_position = None
-        if track is not None and self.mission_profile.get('async_verification'):
-            from uav_search.async_verification import AsyncCandidateVerifier
-            from uav_search.mission import verify_candidate
-            from functools import partial
-            verify = partial(verify_candidate, require_attributes=self.mission_profile.get('verify_required_attributes', False),
-                inspection_recheck=self.mission_profile.get('inspection_recheck',False))
-            verifier = AsyncCandidateVerifier(verify, self.mission_profile.get('verification_workers', 2),
-                capacity=self.mission_profile.get('verification_queue_capacity'),
-                use_sensor_context=self.mission_profile.get('verification_sensor_context',False))
-
         while True:
             with self.detection_lock:
                 if self.shared_detection_info['terminated']:
                     break
-            if verifier is not None:
-                grounded = None
-                for result in verifier.poll():
-                    if time.monotonic()-result['captured_at'] > self.mission_profile.get('verification_max_age_s', 30):
-                        result['track'].last_inspected = None
-                        self._event('stale_verification_discarded', captured_at=result['captured_at'])
-                        continue
-                    verification = result['verification']
-                    point = self._complete_appearance_check(result['image'], result['candidate'],
-                        verification, result['track'], result['view'], tracks, result['captured_at'])
-                    if point is not None:
-                        grounded = point
-                    if (not verification['match'] and verification['confidence'] >= .9
-                            and not verification.get('needs_closer_view') and not verification.get('verification_error')):
-                        negative_cache.append((np.asarray(result['candidate']['point']), time.monotonic(), result['view']))
-                self.shared_detection_info['verification_pending'] = len(verifier.pending)
-                if grounded is not None:
-                    with self.detection_lock:
-                        self.shared_detection_info['detected_position'][:] = grounded.tolist()
-                        self.shared_detection_info['detection_success'] = True
-                    break
-            
             capture_view_id = self.shared_detection_info.get('active_panorama_view_id', 0)
             captured_at = time.monotonic()
             pil_image, depth_image, camera_position, camera_orientation, _, _ = get_images(detection_client)
@@ -909,7 +868,7 @@ class UAVSearchAgent:
                 tracked=None
                 pending_memory=self.shared_detection_info.get('pending_candidate')
                 if (capture_view_id and self.mission_profile.get('scan_finish_unconfirmed')
-                    and not self.shared_detection_info.get('pending_appearance_match')):
+                    and not self.shared_detection_info.get('pending_detector_match')):
                     pending_memory=None
                 if pending_memory is not None and self.mission_profile.get('track_visual_candidates'):
                     from uav_search.visual_tracking import project_visual_candidate
@@ -919,7 +878,7 @@ class UAVSearchAgent:
                         pil_image.size,depth_image,camera_fov,camera_position,camera_orientation,self.object_name,
                         max_extent=self.mission_profile.get('candidate_max_extent_m',6))
                     if tracked:
-                        candidates=[tracked]+[c for c in candidates if np.linalg.norm(np.asarray(c['point'])-pending_memory)<5]
+                        candidates += [tracked]
                         self._event('visual_candidate_tracked',candidate=tracked,captured_at=captured_at)
                 if self.mission_profile.get('vlm_localization'):
                     moved = (last_localized_position is None or
@@ -946,7 +905,7 @@ class UAVSearchAgent:
                         last_localized_position = camera_position.to_numpy_array()
                 pending_point = self.shared_detection_info.get('pending_candidate')
                 if (capture_view_id and self.mission_profile.get('scan_finish_unconfirmed')
-                    and not self.shared_detection_info.get('pending_appearance_match')):
+                    and not self.shared_detection_info.get('pending_detector_match')):
                     pending_point=None
                 if self.shared_detection_info.get('confirming_reference_view') and pending_point is not None:
                     candidates=[c for c in candidates if np.linalg.norm(np.asarray(c['point'])-pending_point)<5]
@@ -978,7 +937,7 @@ class UAVSearchAgent:
                         else:
                             admissible.append(candidate)
                     candidates=admissible
-                if verifier is not None and pending_point is not None:
+                if pending_point is not None:
                     candidates.sort(key=lambda candidate:(np.linalg.norm(np.asarray(candidate['point'])-pending_point)>5,
                         candidate.get('proposal_source')!='grounding_dino',
                         np.linalg.norm(np.asarray(candidate['point'])-pending_point)))
@@ -986,26 +945,11 @@ class UAVSearchAgent:
                     candidates.sort(key=lambda c:(c.get('depth_wall_support',{}).get('vertical_fraction',0),
                         c.get('confidence',0)),reverse=True)
                 for candidate in candidates:
-                    from uav_search.mission import CandidateTrack, verify_candidate, save_candidate, may_inspect_color_candidate
                     _, _, yaw = airsim.to_eularian_angles(camera_orientation)
                     view = {'position': camera_position.to_numpy_array().tolist(), 'yaw_deg': float(np.degrees(yaw)),
-                            'candidate_extent_m':candidate.get('extent_m'),
-                            'camera_orientation':{k:float(getattr(camera_orientation,k)) for k in ['w_val','x_val','y_val','z_val']}}
-                    if verifier is not None:
-                        from uav_search.async_verification import negative_cache_hit
-                        negative_cache = [(point, stamp, old_view) for point, stamp, old_view in negative_cache if time.monotonic()-stamp < 180]
-                        if negative_cache_hit(negative_cache, candidate['point'], view):
-                            self.shared_detection_info['negative_cache_hits'] = self.shared_detection_info.get('negative_cache_hits', 0)+1
-                            continue
-                        if len(verifier.pending) >= verifier.capacity:
-                            continue
-                        if (len(verifier.pending)>=max(self.mission_profile.get('verification_workers',2),verifier.capacity//2)
-                            and not candidate.get('depth_wall_support',{}).get('vertical_pixels')):
-                            continue
-                    _, _, yaw = airsim.to_eularian_angles(camera_orientation)
-                    view = {'position': camera_position.to_numpy_array().tolist(), 'yaw_deg': float(np.degrees(yaw)),
-                            'candidate_extent_m':candidate.get('extent_m'),
-                            'camera_orientation':{k:float(getattr(camera_orientation,k)) for k in ['w_val','x_val','y_val','z_val']}}
+                            'candidate_extent_m': candidate.get('extent_m'),
+                            'camera_orientation': {k: float(getattr(camera_orientation, k))
+                                                   for k in ['w_val', 'x_val', 'y_val', 'z_val']}}
                     active = next((t for t in tracks if t.point is not None and np.linalg.norm(
                         np.asarray(candidate['point'])-t.point) <= self.mission_profile['candidate_cluster_radius_m']), None)
                     if active is None:
@@ -1015,22 +959,12 @@ class UAVSearchAgent:
                         active.depth_wall_evidence={'point':candidate['point'],'view':view,'captured_at':captured_at,
                             'support':candidate['depth_wall_support'],'box':candidate['box']}
                         self._event('candidate_walls_observed',**active.depth_wall_evidence)
-                    candidate['verification_sensor_context']={
-                        'initial_candidate_region_span_m':candidate.get('tracking_extent_m',candidate.get('extent_m')),
-                        'current_region_span_m':candidate.get('extent_m'),
-                        'camera_to_candidate_distance_m':float(np.linalg.norm(np.asarray(candidate['point'])-view['position'])),
-                        'current_green_surface_depth_normals':candidate.get('depth_wall_support'),
-                        'retained_same_candidate_wall_support':getattr(active,'depth_wall_evidence',{}).get('support')}
                     if active.should_inspect(candidate['point'], view):
-                        if verifier is not None:
-                            verifier.submit(pil_image, candidate, view, active, self.object_description, captured_at)
-                            self._event('candidate_verification_queued', candidate=candidate['point'],
-                                        captured_at=captured_at, view=view)
-                            continue
-                        verification = verify_candidate(pil_image, candidate['box'], self.object_description)
-                        point_world = self._complete_appearance_check(
-                            pil_image, candidate, verification, active, view, tracks, captured_at)
+                        point_world = self._assess_candidate(pil_image, candidate, active, view, tracks, captured_at)
                         if point_world is not None:
+                            break
+
+            if point_world is not None:
                             break
 
             if point_world is not None:
@@ -1047,8 +981,6 @@ class UAVSearchAgent:
                 self.shared_detection_info['processed_panorama_view_id'] = capture_view_id
             self._event('detector_cycle', cycle=k, panorama_view_id=capture_view_id)
             time.sleep(2)
-        if verifier is not None:
-            verifier.close()
         print("[Detection] Process terminating.")
 
     def _planning_process(self):

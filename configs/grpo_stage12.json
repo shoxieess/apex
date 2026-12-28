@@ -1,0 +1,23 @@
+{
+  "source": "outputs/grpo_stage11",
+  "receiver": 111,
+  "transfer": [112,113],
+  "splits": {"calib": [64, 12161], "train": [192, 12162], "test": [192, 12163]},
+  "priors": [0.02,0.94],
+  "quality": [0.24,0.98],
+  "delivery": [0.35,0.98],
+  "second_cost": 0.045,
+  "verification_budget": 48,
+  "effect_floor": 0.02,
+  "interaction_floor": 0.06,
+  "seeds": [1201,1202,1203,1204,1205],
+  "arms": ["team","score","random","rule","features","shuffle","jev","fusion","unpaired","all"],
+  "rounds": 60, "minibatch": 48, "group": 12, "epochs": 3, "lr": 0.003,
+  "ridge": 8.0,
+  "credit_scale": 5.0,
+  "clip": 0.2,
+  "entropy": 0.002,
+  "primary_mining": "Top 48 of 192 unseen layouts with a verified conditional action whose absolute net change is >=0.06 and at least one history with aligned positive recipient and net team gains >=0.02. Reference suffix policy takes second move with probability 0.5.",
+  "primary_training": "Expected team utility under greedy scout, frozen stochastic receivers, paired over layout and seeds. Compare calibrated JEV plus observable features against matched features without JEV, random and team. Report all seeds and all arms.",
+  "secondary": "Greedy camera success, first-action switching, matched receipt suppression, masked priors, regret, extra leg rate, alternate fixed receivers."
+}

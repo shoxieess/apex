@@ -1,0 +1,24 @@
+{
+  "seeds": [2026, 2027, 2028],
+  "rounds": 3,
+  "group_size": 4,
+  "steps": 12,
+  "seconds": 180,
+  "teacher_weight": 0.25,
+  "profile": "configs/fleet_cabinlake_hut.json",
+  "reference": "configs/fleet_cabinlake_hut_reference.json",
+  "held_out": {
+    "near": [
+      {"spawn_ned": [-39, 182, 0], "region_xy": [-55, 175, -31, 188], "initial_heading_deg": 155},
+      {"spawn_ned": [-43, 202, 0], "region_xy": [-55, 195, -31, 210], "initial_heading_deg": 205}
+    ],
+    "wide": [
+      {"spawn_ned": [-34, 178, 0], "region_xy": [-53, 170, -25, 188], "initial_heading_deg": 135},
+      {"spawn_ned": [-35, 206, 0], "region_xy": [-53, 197, -25, 216], "initial_heading_deg": 225}
+    ],
+    "offset": [
+      {"spawn_ned": [-41, 179, 0], "region_xy": [-56, 172, -30, 187], "initial_heading_deg": 200},
+      {"spawn_ned": [-33, 200, 0], "region_xy": [-50, 194, -24, 212], "initial_heading_deg": 160}
+    ]
+  }
+}

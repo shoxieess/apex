@@ -97,6 +97,8 @@ def write_performance_report(directory):
         profile.get('reference_geodesic_distance_m', task.get('geodesic_distance')),
         status['detection_success'], profile.get('success_distance_m', 10))
     events = [json.loads(line) for line in (directory / 'mission_events.jsonl').read_text().splitlines()]
+    historical_appearance = bool(profile.get('verification_confidence')) and not any(
+        event['kind'] == 'candidate_grounding_assessed' for event in events)
     verification_latencies = [event['time']-event['captured_at'] for event in events
         if event['kind']=='candidate_verified' and event.get('captured_at') is not None]
     times = [event['time'] for event in events if event['kind'] == 'action_selected']
@@ -129,7 +131,7 @@ def write_performance_report(directory):
     result['mean_appearance_verification_latency_s'] = float(np.mean(verification_latencies)) if verification_latencies else None
     result['issued_control_steps'] = len(times)
     result['incomplete_control_steps'] = len(times)-result['control_steps']
-    result['appearance_verification_in_background'] = bool(profile.get('async_verification'))
+    result['appearance_verification_in_background'] = historical_appearance and bool(profile.get('async_verification'))
     result['negative_candidate_cache_hits'] = status.get('negative_cache_hits', 0)
     result['task_complete'] = bool(result['task_complete'] and result['termination_reason'] == 'detection_success' and 'worker_error' not in status)
     result['operational_error'] = status.get('worker_error')
@@ -148,7 +150,7 @@ def write_performance_report(directory):
         result['navigation_motion_commands'] = result['control_steps'] + (3 if result['target_confirmed'] else 0)
         result['motion_command_upper_bound'] = result['navigation_motion_commands'] + 1
     result['acceptance_checks'] = {
-        ('detector_grounded' if paper_protocol else 'appearance_confirmed'): result['target_confirmed'],
+        ('appearance_confirmed' if historical_appearance else 'detector_grounded'): result['target_confirmed'],
         'final_3d_distance_below_threshold': result['navigation_success'],
         'collision_free': result['collision_free'],
         'normal_successful_termination': result['termination_reason'] == 'detection_success' and not result['operational_error'],
@@ -167,11 +169,15 @@ def write_performance_report(directory):
     extensions += ['主动俯视扫描'] if profile.get('active_scan_distance_m') else []
     extensions += ['语义记忆航点'] if profile.get('semantic_waypoint_control') else []
     extensions += ['颜色区域候选'] if profile.get('detector_color_hint') else []
-    extensions += ['后台 Qwen 外观复核' if profile.get('async_verification') else '同步 Qwen 外观复核']
-    extensions += ['材质、结构和位置证据核对'] if profile.get('verify_required_attributes') else []
+    if historical_appearance:
+        extensions += ['后台 Qwen 外观复核' if profile.get('async_verification') else '同步 Qwen 外观复核']
+        if profile.get('verify_required_attributes'):
+            extensions += ['材质、结构和位置证据核对']
+    else:
+        extensions += ['多视角检测与深度定位']
     method_note = ('本次直接使用发布的 PPO 动作，未启用演示新增的动作过滤、主动扫描、语义航点、颜色候选和 Qwen 外观复核。目标由原阈值 Grounding DINO 定位；使用检测得到的 RGB-D 坐标接近，按实际机体终点验收。保留颜色解码、投影和 API 兼容修正。Qwen 版本、发布权重结构及本机硬件与论文存在差异；这是发布模型的任务复跑，尚不能称为论文性能复现。'
         if paper_protocol else '加载已有 PPO，配置启用'+ '、'.join(extensions)+'。各机制实际触发次数见指标。候选或“需要近看”不是确认。未训练权重，未给控制器标注目标坐标或预设航点。这些工程扩展的性能不能当作原论文策略的复现。')
-    confirmation_note = '开放词汇检测器触发目标定位' if paper_protocol else '目标外观确认'
+    confirmation_note = '目标外观确认' if historical_appearance else '开放词汇检测器触发目标定位'
     split_note = ('本例来自作者训练任务文件，只执行推理，未训练或更新权重；它不是测试集泛化性能。'
                   if result['task_split']=='author_rl_tasks_inference_only' else '')
     spl_note = (f"SPL reference 使用任务文件给出的 geodesic_distance（{result['reference_geodesic_distance_m']} m）；未重新计算场景精确自由空间最短路径。"

@@ -1,0 +1,37 @@
+{
+  "coordinate_system": "scene_ned_m",
+  "localization_max_age_s": 120,
+  "sites": {
+    "pump_station_view": {"description": "泵站水位观测区的已知观察位", "geometry": [20, 15, -12]},
+    "electrical_cabinet": {"description": "已知位置的泵站配电柜，需从热像判断有无异常温升", "geometry": [15, 60, -3]}
+  },
+  "search_areas": {
+    "water_level_zone": {"description": "从泵站观察位搜索水尺；水尺确切位置未知", "geometry": [10, 0, 45, 30]}
+  },
+  "platforms": {
+    "A": {
+      "capabilities": ["waypoint_navigation", "wide_rgb", "apex_search"],
+      "executors": {"navigate": "waypoint_executor", "search_target": "apex"},
+      "region_xy": [10, 0, 45, 30],
+      "ready": true
+    },
+    "B": {
+      "capabilities": ["waypoint_navigation", "telephoto", "photo_capture", "gauge_ocr"],
+      "executors": {"navigate": "waypoint_executor", "capture_photo": "photo_executor", "read_gauge": "reading_executor"},
+      "region_xy": [15, 5, 55, 40],
+      "ready": true
+    },
+    "C": {
+      "capabilities": ["thermal_imaging"],
+      "executors": {"thermal_inspect": "thermal_executor"},
+      "region_xy": [0, 50, 40, 85],
+      "ready": true
+    },
+    "report_service": {
+      "capabilities": ["report_generation"],
+      "executors": {"report": "report_executor"},
+      "region_xy": null,
+      "ready": true
+    }
+  }
+}

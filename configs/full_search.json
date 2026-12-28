@@ -12,7 +12,6 @@
   "confirmation_baseline_m": 3,
   "confirmation_heading_degrees": 20,
   "candidate_cluster_radius_m": 12,
-  "verification_confidence": 0.75,
   "flight_z_limits": [-25, -15],
   "map_boundary_margin_cells": 2,
   "forward_clearance_m": 13,

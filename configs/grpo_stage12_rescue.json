@@ -1,0 +1,72 @@
+{
+  "source": "outputs/grpo_stage11",
+  "receiver": 111,
+  "transfer": [
+    112,
+    113
+  ],
+  "splits": {
+    "calib": [
+      64,
+      12901
+    ],
+    "train": [
+      192,
+      12902
+    ],
+    "test": [
+      192,
+      12903
+    ]
+  },
+  "priors": [
+    0.02,
+    0.94
+  ],
+  "quality": [
+    0.24,
+    0.98
+  ],
+  "delivery": [
+    0.35,
+    0.98
+  ],
+  "second_cost": 0.045,
+  "verification_budget": 48,
+  "effect_floor": 0.02,
+  "interaction_floor": 0.06,
+  "seeds": [
+    1251,
+    1252,
+    1253,
+    1254,
+    1255
+  ],
+  "arms": [
+    "team",
+    "random",
+    "rule",
+    "features",
+    "shuffle",
+    "jev",
+    "fusion",
+    "first_only",
+    "all"
+  ],
+  "rounds": 60,
+  "minibatch": 48,
+  "group": 12,
+  "epochs": 3,
+  "lr": 0.003,
+  "ridge": 8.0,
+  "credit_scale": 5.0,
+  "clip": 0.2,
+  "entropy": 0.002,
+  "primary_mining": "Top 48 of 192 new layouts in which for a given first action the extra move has net advantage >=.02 in one history or receipt and <=-.02 in another. Evaluate against matched observable-only calibration.",
+  "primary_training": "Exploratory extension after observing no extra flights. Greedy scout expected net team utility vs matched calibration without teacher and first-only credit. All training arms use identical exploration floor; verification arms oversample selected layouts.",
+  "secondary": "Greedy camera success, first-action switching, matched receipt suppression, masked priors, regret, extra leg rate, alternate fixed receivers.",
+  "rescue": true,
+  "mix_ratio": 0.5,
+  "explore": 0.15,
+  "weight_second": 0.9
+}

@@ -1,0 +1,106 @@
+{
+  "seeds": [
+    2026,
+    2027,
+    2028,
+    2029,
+    2030
+  ],
+  "rounds": 4,
+  "group_size": 4,
+  "steps": 12,
+  "seconds": 180,
+  "teacher_weight": 0.25,
+  "branch_weight": 0.5,
+  "dependency_weight": 0.5,
+  "direction_lr": 0.05,
+  "min_score": 0.5,
+  "continuation": "outputs/grpo_stage6",
+  "profile": "configs/fleet_cabinlake_hut.json",
+  "task_id": 11,
+  "camera_pitch_deg": -55,
+  "region_xy": [
+    [
+      -101,
+      139,
+      -79,
+      157
+    ],
+    [
+      -84,
+      164,
+      -61,
+      183
+    ]
+  ],
+  "train": [
+    [
+      -90,
+      149,
+      90
+    ],
+    [
+      -72,
+      171,
+      180
+    ]
+  ],
+  "held_out": {
+    "east": [
+      [
+        -90,
+        149,
+        0
+      ],
+      [
+        -72,
+        171,
+        0
+      ]
+    ],
+    "turn": [
+      [
+        -90,
+        149,
+        180
+      ],
+      [
+        -72,
+        171,
+        90
+      ]
+    ],
+    "inward": [
+      [
+        -90,
+        149,
+        -90
+      ],
+      [
+        -72,
+        171,
+        -90
+      ]
+    ]
+  },
+  "min_delta": 0.0001,
+  "step_seconds": 12,
+  "train_headings": [
+    [
+      90,
+      180
+    ],
+    [
+      180,
+      0
+    ],
+    [
+      45,
+      135
+    ],
+    [
+      -135,
+      45
+    ]
+  ]
+}

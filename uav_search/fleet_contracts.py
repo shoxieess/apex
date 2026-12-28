@@ -127,17 +127,6 @@ class TaskCancel:
 
 
 @dataclass(frozen=True)
-class ExecutionDirective:
-    command_id: str
-    task_key: tuple[str, str, int]
-    action: str
-    reason: str
-    expires_at: float
-    observation_id: str | None = None
-    uav_id: str | None = None
-
-
-@dataclass(frozen=True)
 class CommandAck:
     accepted: bool
     reason: str
@@ -153,10 +142,7 @@ class FleetPorts:
     assignment: TaskAssignment | None = field(default=None, init=False)
     launch_assignment: TaskAssignment | None = field(default=None, init=False, repr=False)
     pending_revision: tuple[str, TaskAssignment] | None = field(default=None, init=False)
-    review_request: ExecutionDirective | None = field(default=None, init=False)
     phase: str = field(default='idle', init=False)
-    paused: bool = field(default=False, init=False)
-    paused_uavs: set[str] = field(default_factory=set, init=False)
     cancelled: bool = field(default=False, init=False)
     finished: bool = field(default=False, init=False)
     finalizing: bool = field(default=False, init=False)
@@ -164,6 +150,7 @@ class FleetPorts:
     _acks: dict = field(default_factory=dict, init=False, repr=False)
     _events: deque = field(default_factory=lambda: deque(maxlen=256), init=False, repr=False)
     _sequence: int = field(default=0, init=False, repr=False)
+    _dispatches: dict[str, str] = field(default_factory=dict, init=False, repr=False)
 
     def emit(self, kind, **data):
         self._sequence += 1
@@ -184,8 +171,19 @@ class FleetPorts:
     def cancel(self, command):
         return self._apply('planner', command.command_id, command, TaskCancel)
 
-    def directive(self, command):
-        return self._apply('rsi', command.command_id, command, ExecutionDirective)
+    def begin_dispatch(self, uav_id, dispatch_id):
+        if uav_id in self._dispatches:
+            raise ValueError(f'{uav_id} already has an active dispatch')
+        if not isinstance(dispatch_id, str) or not dispatch_id or dispatch_id in self._dispatches.values():
+            raise ValueError('Active dispatch IDs must be nonempty and unique')
+        self._dispatches[uav_id] = dispatch_id
+
+    def active_dispatch(self, uav_id):
+        return self._dispatches.get(uav_id)
+
+    def end_dispatch(self, uav_id, dispatch_id):
+        if self.active_dispatch(uav_id) == dispatch_id:
+            del self._dispatches[uav_id]
 
     def _apply(self, source, command_id, command, expected_type):
         key = (source, command_id)
@@ -202,18 +200,11 @@ class FleetPorts:
                     self.pending_revision = command_id, command
             elif isinstance(command, TaskCancel):
                 self.cancelled = True
-            elif command.action == 'request_review':
-                self.review_request = command
-            elif command.uav_id is None:
-                self.paused = command.action == 'pause'
-            elif command.action == 'pause':
-                self.paused_uavs.add(command.uav_id)
-            else:
-                self.paused_uavs.discard(command.uav_id)
         ack = CommandAck(reason is None, reason or 'accepted', self.assignment.key if self.assignment else None)
         self._acks[key] = ack
         self.emit('command_ack', source=source, command_id=command_id, accepted=ack.accepted, reason=ack.reason,
-                  requested_task_key=command.key if isinstance(command, TaskAssignment) else getattr(command, 'task_key', None))
+                  requested_task_key=command.key if isinstance(command, TaskAssignment) else getattr(command, 'task_key', None),
+                  dispatch_id=getattr(command, 'dispatch_id', None))
         return ack
 
     def _reject_reason(self, command):
@@ -244,17 +235,6 @@ class FleetPorts:
             return None
         if self.assignment is None or command.task_key != self.assignment.key:
             return 'invalid_task_version'
-        if isinstance(command, ExecutionDirective):
-            if command.action not in ('pause', 'resume', 'request_review'):
-                return 'unsupported_directive'
-            if command.uav_id is not None and command.uav_id not in [uav.uav_id for uav in self.assignment.aircraft]:
-                return 'unknown_aircraft'
-            if command.action == 'request_review' and self.review_request:
-                return 'review_request_pending'
-        return None
-
-    def is_paused(self, uav_id):
-        return self.paused or uav_id in self.paused_uavs
 
     def resolve_revision(self, accepted, reason):
         command_id, requested = self.pending_revision
